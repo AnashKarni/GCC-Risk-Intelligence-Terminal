@@ -1,68 +1,60 @@
 """
-GCC Risk Intelligence & Prediction Hub — v7 PREMIUM
-=====================================================
-Bloomberg Terminal aesthetic · Production ML · Full UI Upgrade
-
-New in v7:
-  🎨 Bloomberg/Fintech terminal UI — scanlines, glow effects, terminal fonts
-  📊 Dashboard KPI cards with animated counters at top
-  📈 Colored graphs with gradient fills under curves
-  🎯 Risk Gauge chart in Live Predictor
-  📄 PDF report export
-  🔄 Animated transitions and micro-interactions
-  ✅ All v6 ML fixes retained
+GCC Risk Intelligence & Prediction Hub
+======================================
+Quantitative risk analytics, multi-model ML pipeline, SHAP explainability,
+automated outlier diagnostics, PDF/Excel reporting, and Gemini-powered Q&A.
 """
 
 from __future__ import annotations
 
-# --- SECURE LOCKER IMPORTS ---
-import os
-import google.generativeai as genai
-from dotenv import load_dotenv
-
-load_dotenv() # Ye command start hote hi tera .env locker khol degi
-
-# --- STANDARD ML & UI IMPORTS ---
 import io
+import os
+import re
 import warnings
 from typing import Optional
 
+import google.generativeai as genai
 import matplotlib.pyplot as plt
-import matplotlib.patches as mpatches
-from matplotlib.patches import FancyArrowPatch
 import numpy as np
 import pandas as pd
 import seaborn as sns
 import shap
 import streamlit as st
 import xgboost as xgb
+from dotenv import load_dotenv
+from matplotlib.colors import to_rgb
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
-    accuracy_score, classification_report, confusion_matrix,
-    f1_score, roc_auc_score, roc_curve,
+    accuracy_score,
+    classification_report,
+    confusion_matrix,
+    f1_score,
+    roc_auc_score,
+    roc_curve,
 )
-from sklearn.model_selection import train_test_split, cross_val_score
+from sklearn.model_selection import cross_val_score, train_test_split
 from sklearn.preprocessing import LabelEncoder, OneHotEncoder, StandardScaler
 
+load_dotenv()
 warnings.filterwarnings("ignore")
 
 # ──────────────────────────────────────────────────────────────────────────────
-# BLOOMBERG TERMINAL COLOUR PALETTE
+# COLOR PALETTE (HIGH-CONTRAST TERMINAL DARK)
 # ──────────────────────────────────────────────────────────────────────────────
-C_BG        = "#0a0a0f"
-C_SURFACE   = "#0f0f1a"
-C_CARD      = "#13131f"
-C_BORDER    = "#1e2d40"
-C_ACCENT    = "#00d4ff"      # Bloomberg cyan
-C_ACCENT2   = "#ff6b35"      # Orange accent
-C_GREEN     = "#00ff88"      # Profit green
-C_RED       = "#ff3366"      # Loss red
-C_YELLOW    = "#ffcc00"      # Warning amber
-C_TEXT      = "#a8c4d4"
-C_TEXT_DIM  = "#4a6070"
-C_GRID      = "#1a2535"
+C_BG       = "#0a0a0f"
+C_SURFACE  = "#0f0f1a"
+C_CARD     = "#13131f"
+C_BORDER   = "#24364d"
+C_ACCENT   = "#00d4ff"
+C_ACCENT2  = "#ff6b35"
+C_GREEN    = "#00ff88"
+C_RED      = "#ff3366"
+C_YELLOW   = "#ffcc00"
+C_TEXT     = "#e2eef5"
+C_TEXT_DIM = "#8fa8bc"
+C_GRID     = "#1e2d40"
 
 MODEL_COLORS = [C_ACCENT, C_GREEN, C_ACCENT2]
 
@@ -77,39 +69,39 @@ st.set_page_config(
 )
 
 # ──────────────────────────────────────────────────────────────────────────────
-# PREMIUM CSS — Bloomberg Terminal Aesthetic
+# TERMINAL UI STYLING
 # ──────────────────────────────────────────────────────────────────────────────
 st.markdown(f"""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500;600;700&family=IBM+Plex+Sans:wght@300;400;500;600;700&display=swap');
 
-/* ── Reset & Base ── */
 *, *::before, *::after {{ box-sizing: border-box; }}
 html, body, [class*="css"] {{
     font-family: 'IBM Plex Sans', sans-serif;
     background-color: {C_BG} !important;
-    color: {C_TEXT};
+    color: {C_TEXT} !important;
 }}
 code, .mono {{ font-family: 'IBM Plex Mono', monospace !important; }}
-.block-container {{ padding: 3rem 1.5rem 1rem 1.5rem !important; max-width: 100% !important; }}
-.stApp {{ background-color: {C_BG}; }}
+.block-container {{ padding: 2.5rem 1.5rem 1.5rem 1.5rem !important; max-width: 100% !important; }}
+.stApp, [data-testid="stAppViewContainer"] {{ background-color: {C_BG} !important; color: {C_TEXT} !important; }}
 
-/* ── Scanline effect on main bg ── */
+header[data-testid="stHeader"] {{
+    background-color: {C_BG} !important;
+    border-bottom: 1px solid {C_BORDER};
+}}
+header[data-testid="stHeader"] * {{ color: {C_TEXT} !important; }}
+
 .stApp::before {{
     content: '';
     position: fixed; top: 0; left: 0; right: 0; bottom: 0;
     background: repeating-linear-gradient(
-        0deg,
-        transparent,
-        transparent 2px,
-        rgba(0,212,255,0.012) 2px,
-        rgba(0,212,255,0.012) 4px
+        0deg, transparent, transparent 2px,
+        rgba(0,212,255,0.012) 2px, rgba(0,212,255,0.012) 4px
     );
     pointer-events: none;
     z-index: 0;
 }}
 
-/* ── Terminal Header ── */
 .terminal-header {{
     background: linear-gradient(135deg, {C_CARD} 0%, #0d1520 50%, {C_CARD} 100%);
     border: 1px solid {C_BORDER};
@@ -126,278 +118,260 @@ code, .mono {{ font-family: 'IBM Plex Mono', monospace !important; }}
     background: linear-gradient(90deg, transparent, {C_ACCENT}, {C_GREEN}, transparent);
     animation: scanH 3s linear infinite;
 }}
-@keyframes scanH {{
-    0% {{ transform: translateX(-100%); }}
-    100% {{ transform: translateX(100%); }}
-}}
+@keyframes scanH {{ 0% {{ transform: translateX(-100%); }} 100% {{ transform: translateX(100%); }} }}
 .terminal-header .title {{
     font-family: 'IBM Plex Mono', monospace;
-    font-size: 1.3rem; font-weight: 700;
-    color: {C_ACCENT};
-    letter-spacing: 0.08em;
-    text-shadow: 0 0 20px rgba(0,212,255,0.5);
+    font-size: 1.3rem; font-weight: 700; color: {C_ACCENT};
+    letter-spacing: 0.08em; text-shadow: 0 0 20px rgba(0,212,255,0.45);
 }}
 .terminal-header .subtitle {{
     font-family: 'IBM Plex Mono', monospace;
-    font-size: 0.7rem; color: {C_TEXT_DIM};
-    letter-spacing: 0.15em; margin-top: 0.2rem;
+    font-size: 0.72rem; color: {C_TEXT_DIM}; letter-spacing: 0.14em; margin-top: 0.2rem;
 }}
 .terminal-header .status-bar {{
-    display: flex; gap: 1.5rem; margin-top: 0.6rem;
-    font-family: 'IBM Plex Mono', monospace; font-size: 0.68rem;
+    display: flex; gap: 1.5rem; margin-top: 0.6rem; flex-wrap: wrap;
+    font-family: 'IBM Plex Mono', monospace; font-size: 0.7rem; color: {C_TEXT};
 }}
 .status-dot {{
-    display: inline-block; width: 6px; height: 6px;
-    border-radius: 50%; background: {C_GREEN};
-    box-shadow: 0 0 6px {C_GREEN};
-    animation: pulse 2s ease-in-out infinite;
-    margin-right: 5px; vertical-align: middle;
+    display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+    background: {C_GREEN}; box-shadow: 0 0 6px {C_GREEN};
+    animation: pulse 2s ease-in-out infinite; margin-right: 5px; vertical-align: middle;
 }}
 @keyframes pulse {{
     0%, 100% {{ opacity: 1; box-shadow: 0 0 6px {C_GREEN}; }}
     50% {{ opacity: 0.4; box-shadow: 0 0 2px {C_GREEN}; }}
 }}
 
-/* ── KPI Cards ── */
-.kpi-grid {{
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.6rem;
-    margin-bottom: 0.8rem;
-}}
+.kpi-grid {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.6rem; margin-bottom: 0.8rem; }}
 .kpi-card {{
-    background: {C_CARD};
-    border: 1px solid {C_BORDER};
-    border-left: 3px solid {C_ACCENT};
-    border-radius: 4px;
-    padding: 0.8rem 1rem;
-    position: relative; overflow: hidden;
+    background: {C_CARD}; border: 1px solid {C_BORDER}; border-left: 3px solid {C_ACCENT};
+    border-radius: 4px; padding: 0.8rem 1rem; position: relative; overflow: hidden;
     transition: border-color 0.2s, box-shadow 0.2s;
 }}
-.kpi-card:hover {{
-    border-left-color: {C_GREEN};
-    box-shadow: 0 0 15px rgba(0,212,255,0.1);
-}}
-.kpi-card::after {{
-    content: '';
-    position: absolute; bottom: 0; left: 0; right: 0; height: 1px;
-    background: linear-gradient(90deg, {C_ACCENT}44, transparent);
-}}
+.kpi-card:hover {{ border-left-color: {C_GREEN}; box-shadow: 0 0 15px rgba(0,212,255,0.12); }}
 .kpi-label {{
-    font-family: 'IBM Plex Mono', monospace;
-    font-size: 0.62rem; color: {C_TEXT_DIM};
-    letter-spacing: 0.12em; text-transform: uppercase;
-    margin-bottom: 0.3rem;
+    font-family: 'IBM Plex Mono', monospace; font-size: 0.65rem; color: {C_TEXT_DIM};
+    letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 0.3rem;
 }}
 .kpi-value {{
-    font-family: 'IBM Plex Mono', monospace;
-    font-size: 1.6rem; font-weight: 700;
-    color: {C_ACCENT};
-    text-shadow: 0 0 15px rgba(0,212,255,0.4);
-    line-height: 1;
+    font-family: 'IBM Plex Mono', monospace; font-size: 1.6rem; font-weight: 700;
+    color: {C_ACCENT}; text-shadow: 0 0 15px rgba(0,212,255,0.35); line-height: 1;
 }}
-.kpi-sub {{
-    font-family: 'IBM Plex Mono', monospace;
-    font-size: 0.62rem; color: {C_TEXT_DIM};
-    margin-top: 0.25rem;
-}}
+.kpi-sub {{ font-family: 'IBM Plex Mono', monospace; font-size: 0.66rem; color: {C_TEXT_DIM}; margin-top: 0.25rem; }}
 .kpi-green {{ border-left-color: {C_GREEN} !important; }}
-.kpi-green .kpi-value {{ color: {C_GREEN}; text-shadow: 0 0 15px rgba(0,255,136,0.4); }}
+.kpi-green .kpi-value {{ color: {C_GREEN}; text-shadow: 0 0 15px rgba(0,255,136,0.35); }}
 .kpi-red {{ border-left-color: {C_RED} !important; }}
-.kpi-red .kpi-value {{ color: {C_RED}; text-shadow: 0 0 15px rgba(255,51,102,0.4); }}
+.kpi-red .kpi-value {{ color: {C_RED}; text-shadow: 0 0 15px rgba(255,51,102,0.35); }}
 .kpi-amber {{ border-left-color: {C_YELLOW} !important; }}
-.kpi-amber .kpi-value {{ color: {C_YELLOW}; text-shadow: 0 0 15px rgba(255,204,0,0.4); }}
+.kpi-amber .kpi-value {{ color: {C_YELLOW}; text-shadow: 0 0 15px rgba(255,204,0,0.35); }}
 
-/* ── Section Headers ── */
 .section-header {{
-    font-family: 'IBM Plex Mono', monospace;
-    font-size: 0.7rem; font-weight: 600;
-    color: {C_ACCENT};
-    letter-spacing: 0.2em; text-transform: uppercase;
-    border-bottom: 1px solid {C_BORDER};
-    padding-bottom: 0.4rem; margin-bottom: 1rem;
+    font-family: 'IBM Plex Mono', monospace; font-size: 0.74rem; font-weight: 600;
+    color: {C_ACCENT}; letter-spacing: 0.18em; text-transform: uppercase;
+    border-bottom: 1px solid {C_BORDER}; padding-bottom: 0.4rem; margin-bottom: 1rem;
     display: flex; align-items: center; gap: 0.5rem;
 }}
-.section-header::before {{
-    content: '▶'; font-size: 0.5rem; color: {C_ACCENT};
-}}
+.section-header::before {{ content: '▶'; font-size: 0.5rem; color: {C_ACCENT}; }}
 
-/* ── Model Leaderboard ── */
 .leaderboard-row {{
-    background: {C_CARD};
-    border: 1px solid {C_BORDER};
-    border-radius: 4px;
-    padding: 0.7rem 1rem;
-    margin-bottom: 0.4rem;
+    background: {C_CARD}; border: 1px solid {C_BORDER}; border-radius: 4px;
+    padding: 0.7rem 1rem; margin-bottom: 0.4rem;
     display: flex; align-items: center; gap: 1rem;
-    font-family: 'IBM Plex Mono', monospace;
-    font-size: 0.78rem;
-    transition: background 0.2s;
+    font-family: 'IBM Plex Mono', monospace; font-size: 0.78rem;
 }}
-.leaderboard-row:hover {{ background: #16192a; }}
+.leaderboard-row:hover {{ background: #181c2e; }}
 .leaderboard-row.winner {{
-    border-color: {C_ACCENT};
-    background: linear-gradient(135deg, #0d1520, {C_CARD});
-    box-shadow: 0 0 20px rgba(0,212,255,0.08);
+    border-color: {C_ACCENT}; background: linear-gradient(135deg, #0d1826, {C_CARD});
+    box-shadow: 0 0 20px rgba(0,212,255,0.1);
 }}
-.lb-rank {{ color: {C_TEXT_DIM}; width: 20px; }}
+.lb-rank {{ color: {C_TEXT_DIM}; width: 24px; }}
 .lb-name {{ color: {C_TEXT}; flex: 1; font-weight: 600; }}
-.lb-metric {{ color: {C_ACCENT}; width: 80px; text-align: right; }}
-.lb-badge {{ padding: 2px 8px; border-radius: 2px; font-size: 0.65rem; font-weight: 700; }}
-.badge-excellent {{ background: rgba(0,255,136,0.15); color: {C_GREEN}; border: 1px solid {C_GREEN}44; }}
-.badge-good      {{ background: rgba(255,204,0,0.15);  color: {C_YELLOW}; border: 1px solid {C_YELLOW}44; }}
-.badge-poor      {{ background: rgba(255,51,102,0.15); color: {C_RED}; border: 1px solid {C_RED}44; }}
+.lb-metric {{ color: {C_ACCENT}; width: 92px; text-align: right; }}
+.lb-badge {{ padding: 2px 8px; border-radius: 2px; font-size: 0.66rem; font-weight: 700; }}
+.badge-excellent {{ background: rgba(0,255,136,0.15); color: {C_GREEN}; border: 1px solid {C_GREEN}55; }}
+.badge-good      {{ background: rgba(255,204,0,0.15);  color: {C_YELLOW}; border: 1px solid {C_YELLOW}55; }}
+.badge-poor      {{ background: rgba(255,51,102,0.15); color: {C_RED}; border: 1px solid {C_RED}55; }}
 
-/* ── Prediction Result Box ── */
 .pred-terminal {{
-    font-family: 'IBM Plex Mono', monospace;
-    border-radius: 4px; padding: 1.2rem 1.5rem;
-    margin: 0.8rem 0; text-align: center;
-    font-size: 1.1rem; font-weight: 700;
-    letter-spacing: 0.05em;
-    position: relative; overflow: hidden;
+    font-family: 'IBM Plex Mono', monospace; border-radius: 4px; padding: 1.2rem 1.5rem;
+    margin: 0.8rem 0; text-align: center; font-size: 1.1rem; font-weight: 700; letter-spacing: 0.05em;
 }}
 .pred-safe {{
-    background: linear-gradient(135deg, rgba(0,255,136,0.08), rgba(0,212,255,0.05));
-    border: 1px solid {C_GREEN};
-    color: {C_GREEN};
-    box-shadow: 0 0 30px rgba(0,255,136,0.1), inset 0 0 30px rgba(0,255,136,0.03);
-    text-shadow: 0 0 20px rgba(0,255,136,0.6);
+    background: linear-gradient(135deg, rgba(0,255,136,0.1), rgba(0,212,255,0.06));
+    border: 1px solid {C_GREEN}; color: {C_GREEN};
 }}
 .pred-danger {{
-    background: linear-gradient(135deg, rgba(255,51,102,0.08), rgba(255,107,53,0.05));
-    border: 1px solid {C_RED};
-    color: {C_RED};
-    box-shadow: 0 0 30px rgba(255,51,102,0.15), inset 0 0 30px rgba(255,51,102,0.03);
-    text-shadow: 0 0 20px rgba(255,51,102,0.6);
+    background: linear-gradient(135deg, rgba(255,51,102,0.12), rgba(255,107,53,0.06));
+    border: 1px solid {C_RED}; color: {C_RED};
 }}
 .pred-terminal .conf-bar {{
     height: 3px; border-radius: 2px; margin-top: 0.6rem;
     background: linear-gradient(90deg, currentColor, transparent);
 }}
 
-/* ── Data Table ── */
-.dataframe {{ font-family: 'IBM Plex Mono', monospace !important; font-size: 0.72rem !important; }}
-
-/* ── Sidebar ── */
 section[data-testid="stSidebar"] {{
     background: {C_SURFACE} !important;
     border-right: 1px solid {C_BORDER};
 }}
 section[data-testid="stSidebar"] .block-container {{ padding: 1rem !important; }}
+section[data-testid="stSidebar"] label,
+section[data-testid="stSidebar"] p,
+section[data-testid="stSidebar"] span,
+section[data-testid="stSidebar"] small {{ color: {C_TEXT} !important; }}
 
-/* ── Tabs ── */
-.stTabs [data-baseweb="tab-list"] {{
-    background: {C_CARD};
-    border-bottom: 1px solid {C_BORDER};
-    gap: 0;
+[data-testid="stFileUploaderDropzone"] {{
+    background-color: {C_CARD} !important;
+    border: 1px dashed {C_ACCENT}66 !important;
+    border-radius: 6px !important;
+    color: {C_TEXT} !important;
 }}
-.stTabs [data-baseweb="tab"] {{
-    font-family: 'IBM Plex Mono', monospace;
-    font-size: 0.7rem; letter-spacing: 0.08em;
-    color: {C_TEXT_DIM}; padding: 0.5rem 1rem;
-    border-bottom: 2px solid transparent;
-    background: transparent;
-}}
-.stTabs [aria-selected="true"] {{
+[data-testid="stFileUploaderDropzone"] * {{ color: {C_TEXT} !important; }}
+[data-testid="stFileUploaderDropzone"] button {{
+    background: #0d1a26 !important;
     color: {C_ACCENT} !important;
-    border-bottom-color: {C_ACCENT} !important;
-    background: rgba(0,212,255,0.05) !important;
+    border: 1px solid {C_ACCENT}88 !important;
+    font-family: 'IBM Plex Mono', monospace !important;
+}}
+[data-testid="stFileUploaderFile"],
+[data-testid="stFileUploaderFile"] * {{ color: {C_TEXT} !important; }}
+
+.stTabs [data-baseweb="tab-list"] {{ background: {C_CARD}; border-bottom: 1px solid {C_BORDER}; gap: 0; }}
+.stTabs [data-baseweb="tab"] {{
+    font-family: 'IBM Plex Mono', monospace; font-size: 0.72rem; letter-spacing: 0.08em;
+    color: {C_TEXT_DIM} !important; padding: 0.55rem 1rem; border-bottom: 2px solid transparent; background: transparent;
+}}
+.stTabs [data-baseweb="tab"]:hover {{ color: {C_TEXT} !important; }}
+.stTabs [aria-selected="true"] {{
+    color: {C_ACCENT} !important; border-bottom-color: {C_ACCENT} !important;
+    background: rgba(0,212,255,0.08) !important;
 }}
 
-/* ── Buttons ── */
-.stButton > button {{
+.stButton > button, .stDownloadButton > button {{
     font-family: 'IBM Plex Mono', monospace !important;
-    font-size: 0.75rem !important; letter-spacing: 0.1em !important;
+    font-size: 0.75rem !important; letter-spacing: 0.08em !important;
     background: linear-gradient(135deg, #0d1a26, #0a1520) !important;
     color: {C_ACCENT} !important;
-    border: 1px solid {C_ACCENT}66 !important;
+    border: 1px solid {C_ACCENT}88 !important;
     border-radius: 3px !important;
     transition: all 0.2s !important;
 }}
-.stButton > button:hover {{
-    background: rgba(0,212,255,0.1) !important;
+.stButton > button:hover, .stDownloadButton > button:hover {{
+    background: rgba(0,212,255,0.14) !important;
     border-color: {C_ACCENT} !important;
-    box-shadow: 0 0 15px rgba(0,212,255,0.2) !important;
-    color: #fff !important;
+    box-shadow: 0 0 15px rgba(0,212,255,0.22) !important;
+    color: #ffffff !important;
 }}
 
-/* ── Metrics ── */
-[data-testid="metric-container"] {{
-    background: {C_CARD};
-    border: 1px solid {C_BORDER};
-    border-radius: 4px;
-    padding: 0.6rem 0.8rem;
+[data-testid="stMetric"], [data-testid="metric-container"] {{
+    background: {C_CARD} !important;
+    border: 1px solid {C_BORDER} !important;
+    border-radius: 4px !important;
+    padding: 0.7rem 0.9rem !important;
 }}
-[data-testid="metric-container"] label {{
-    font-family: 'IBM Plex Mono', monospace;
-    font-size: 0.65rem !important; letter-spacing: 0.1em;
+[data-testid="stMetricLabel"] *, [data-testid="metric-container"] label {{
+    font-family: 'IBM Plex Mono', monospace !important;
+    font-size: 0.68rem !important; letter-spacing: 0.1em !important;
     color: {C_TEXT_DIM} !important;
 }}
-[data-testid="metric-container"] [data-testid="stMetricValue"] {{
-    font-family: 'IBM Plex Mono', monospace;
-    color: {C_ACCENT} !important; font-size: 1.4rem !important;
+[data-testid="stMetricValue"] *, [data-testid="metric-container"] [data-testid="stMetricValue"] {{
+    font-family: 'IBM Plex Mono', monospace !important;
+    color: {C_ACCENT} !important; font-size: 1.55rem !important; font-weight: 700 !important;
 }}
 
-/* ── Expander ── */
-.streamlit-expanderHeader {{
-    font-family: 'IBM Plex Mono', monospace !important;
-    font-size: 0.72rem !important; color: {C_TEXT_DIM} !important;
-    background: {C_CARD} !important; border: 1px solid {C_BORDER} !important;
+[data-testid="stExpander"] {{
+    background: {C_CARD} !important;
+    border: 1px solid {C_BORDER} !important;
+    border-radius: 4px !important;
 }}
-.streamlit-expanderContent {{ background: {C_CARD} !important; border: 1px solid {C_BORDER} !important; border-top: none !important; }}
+[data-testid="stExpander"] details {{ background: {C_CARD} !important; }}
+[data-testid="stExpander"] summary {{
+    background: {C_CARD} !important;
+    color: {C_TEXT} !important;
+    font-family: 'IBM Plex Mono', monospace !important;
+    font-size: 0.76rem !important;
+    font-weight: 500 !important;
+}}
+[data-testid="stExpander"] summary:hover {{
+    background: #182032 !important;
+    color: {C_ACCENT} !important;
+}}
+[data-testid="stExpander"] summary svg {{ fill: {C_ACCENT} !important; color: {C_ACCENT} !important; }}
+[data-testid="stExpanderDetails"] {{
+    background: {C_SURFACE} !important;
+    color: {C_TEXT} !important;
+    border-top: 1px solid {C_BORDER} !important;
+}}
 
-/* ── Selectbox / Slider ── */
-.stSelectbox label, .stSlider label, .stRadio label {{
+.stSelectbox label, .stSlider label, .stRadio label, .stNumberInput label, .stTextInput label {{
     font-family: 'IBM Plex Mono', monospace !important;
-    font-size: 0.7rem !important; color: {C_TEXT_DIM} !important;
-    letter-spacing: 0.06em;
+    font-size: 0.72rem !important; color: {C_TEXT_DIM} !important; letter-spacing: 0.06em;
 }}
+.stRadio div[role="radiogroup"] p, .stRadio span {{ color: {C_TEXT} !important; }}
 div[data-baseweb="select"] > div {{
     background: {C_CARD} !important;
     border-color: {C_BORDER} !important;
+    color: {C_TEXT} !important;
     font-family: 'IBM Plex Mono', monospace !important;
-    font-size: 0.75rem !important;
+    font-size: 0.78rem !important;
 }}
+div[data-baseweb="select"] span, div[data-baseweb="select"] svg {{ color: {C_TEXT} !important; fill: {C_TEXT} !important; }}
+ul[role="listbox"] {{ background: {C_CARD} !important; border: 1px solid {C_BORDER} !important; }}
+ul[role="listbox"] li {{ color: {C_TEXT} !important; font-family: 'IBM Plex Mono', monospace !important; }}
+ul[role="listbox"] li:hover {{ background: #1c283d !important; color: {C_ACCENT} !important; }}
 
-/* ── Progress bar ── */
+input[type="text"], input[type="number"] {{
+    background: {C_CARD} !important;
+    color: {C_TEXT} !important;
+    border: 1px solid {C_BORDER} !important;
+    font-family: 'IBM Plex Mono', monospace !important;
+}}
+input::placeholder {{ color: {C_TEXT_DIM} !important; }}
+
 .stProgress > div > div {{ background: {C_ACCENT} !important; }}
+.stAlert, .stAlert * {{ font-family: 'IBM Plex Mono', monospace !important; font-size: 0.74rem !important; color: {C_TEXT} !important; }}
+.dataframe {{ font-family: 'IBM Plex Mono', monospace !important; font-size: 0.74rem !important; }}
 
-/* ── Alert boxes ── */
-.stAlert {{ font-family: 'IBM Plex Mono', monospace !important; font-size: 0.72rem !important; }}
+.stMarkdown table {{ color: {C_TEXT} !important; border-color: {C_BORDER} !important; }}
+.stMarkdown th {{ background: {C_CARD} !important; color: {C_ACCENT} !important; border-color: {C_BORDER} !important; }}
+.stMarkdown td {{ background: {C_SURFACE} !important; color: {C_TEXT} !important; border-color: {C_BORDER} !important; }}
 
-/* ── Scrollbar ── */
-::-webkit-scrollbar {{ width: 4px; height: 4px; }}
+::-webkit-scrollbar {{ width: 5px; height: 5px; }}
 ::-webkit-scrollbar-track {{ background: {C_BG}; }}
 ::-webkit-scrollbar-thumb {{ background: {C_BORDER}; border-radius: 2px; }}
-::-webkit-scrollbar-thumb:hover {{ background: {C_ACCENT}66; }}
+::-webkit-scrollbar-thumb:hover {{ background: {C_ACCENT}88; }}
 
-/* ── Risk gauge container ── */
 .gauge-wrap {{ display: flex; justify-content: center; margin: 0.5rem 0; }}
+.onboarding-box {{
+    background: linear-gradient(135deg, {C_CARD}, #0d1520);
+    border: 1px dashed {C_BORDER}; border-radius: 6px;
+    padding: 2.5rem 2rem; text-align: center; margin-top: 1rem;
+    font-family: 'IBM Plex Mono', monospace;
+}}
 </style>
 """, unsafe_allow_html=True)
-
 
 # ──────────────────────────────────────────────────────────────────────────────
 # TERMINAL HEADER
 # ──────────────────────────────────────────────────────────────────────────────
-st.markdown("""
+st.markdown(f"""
 <div class="terminal-header">
     <div class="title">📡 GCC RISK INTELLIGENCE TERMINAL</div>
     <div class="subtitle">QUANTITATIVE RISK ANALYTICS · ML PREDICTION ENGINE · REAL-TIME EXPLAINABILITY</div>
     <div class="status-bar">
         <span><span class="status-dot"></span>SYSTEM ONLINE</span>
-        <span style="color:#4a6070">│</span>
-        <span style="color:#ffcc00">ENGINE: XGBoost + RF + LR</span>
-        <span style="color:#4a6070">│</span>
-        <span style="color:#00d4ff">SHAP EXPLAINER READY</span>
-        <span style="color:#4a6070">│</span>
-        <span style="color:#00ff88">ZERO-LEAKAGE PIPELINE</span>
+        <span style="color:{C_TEXT_DIM}">│</span>
+        <span style="color:{C_YELLOW}">ENGINE: XGBoost + RF + LR</span>
+        <span style="color:{C_TEXT_DIM}">│</span>
+        <span style="color:{C_ACCENT}">SHAP EXPLAINER READY</span>
+        <span style="color:{C_TEXT_DIM}">│</span>
+        <span style="color:{C_GREEN}">ZERO-LEAKAGE PIPELINE</span>
     </div>
 </div>
 """, unsafe_allow_html=True)
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# HELPERS
+# UI & PLOTTING HELPERS
 # ──────────────────────────────────────────────────────────────────────────────
 def terminal_fig(figsize=(8, 4)):
     fig, ax = plt.subplots(figsize=figsize)
@@ -413,13 +387,44 @@ def terminal_fig(figsize=(8, 4)):
     return fig, ax
 
 
+def render_fig(fig):
+    """Display a Matplotlib figure in Streamlit and free memory."""
+    st.pyplot(fig)
+    plt.close(fig)
+
+
+def style_shap_fig(fig):
+    """Apply high-contrast dark terminal styling to SHAP Matplotlib figures."""
+    fig.patch.set_facecolor(C_BG)
+    for ax in fig.axes:
+        if ax.patch.get_visible():
+            ax.set_facecolor(C_CARD)
+        ax.tick_params(colors=C_TEXT, which="both", labelsize=8.5)
+        ax.xaxis.label.set_color(C_TEXT)
+        ax.yaxis.label.set_color(C_TEXT)
+        ax.title.set_color(C_ACCENT)
+        for spine in ax.spines.values():
+            spine.set_edgecolor(C_GRID)
+        for lbl in ax.get_xticklabels() + ax.get_yticklabels():
+            lbl.set_color(C_TEXT)
+        for txt in ax.texts:
+            try:
+                r, g, b = to_rgb(txt.get_color())
+                chroma = max(r, g, b) - min(r, g, b)
+                luminance = 0.299 * r + 0.587 * g + 0.114 * b
+                if chroma < 0.15 and luminance < 0.65:
+                    txt.set_color(C_TEXT)
+            except Exception:
+                txt.set_color(C_TEXT)
+    return fig
+
+
 def get_badge_html(score: float) -> str:
     if score >= 0.85:
         return f'<span class="lb-badge badge-excellent">▲ {score:.3f}</span>'
-    elif score >= 0.70:
+    if score >= 0.70:
         return f'<span class="lb-badge badge-good">◆ {score:.3f}</span>'
-    else:
-        return f'<span class="lb-badge badge-poor">▼ {score:.3f}</span>'
+    return f'<span class="lb-badge badge-poor">▼ {score:.3f}</span>'
 
 
 def kpi_card(label: str, value: str, sub: str = "", color_class: str = "") -> str:
@@ -436,7 +441,7 @@ def section_header(icon: str, title: str):
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# DATA LOADING
+# DATA LOADING & CONTEXT DETECTION
 # ──────────────────────────────────────────────────────────────────────────────
 @st.cache_data(show_spinner=False)
 def load_data(file_bytes: bytes, filename: str) -> Optional[pd.DataFrame]:
@@ -444,49 +449,59 @@ def load_data(file_bytes: bytes, filename: str) -> Optional[pd.DataFrame]:
         df = pd.read_csv(io.BytesIO(file_bytes))
         df.columns = [c.strip().lower().replace(" ", "_") for c in df.columns]
         if df.empty or df.shape[1] < 2:
-            raise ValueError("File has fewer than 2 columns.")
+            raise ValueError("Dataset must contain at least 2 columns and 1 row.")
         return df
     except Exception as exc:
-        st.error(f"Cannot read file: {exc}")
+        st.error(f"Unable to read '{filename}': {exc}")
         return None
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# CONTEXT DETECTION
-# ──────────────────────────────────────────────────────────────────────────────
-def detect_context_and_target(df: pd.DataFrame) -> tuple:
+def detect_context_and_target(df: pd.DataFrame) -> tuple[str, Optional[str]]:
     cols = df.columns.tolist()
-    if "class" in cols and any("v" in c for c in cols):
+    if "class" in cols and any(re.fullmatch(r"v\d+", c) for c in cols):
         return "Credit Card Fraud", "class"
-    elif "exited" in cols:
+    if "exited" in cols:
         return "Customer Churn", "exited"
-    elif "churn" in cols:
+    if "churn" in cols:
         return "Customer Churn", "churn"
-    elif "loan_status" in cols:
+    if "loan_status" in cols:
         return "Loan Risk", "loan_status"
-    elif "default" in cols:
+    if "default" in cols:
         return "Loan Risk", "default"
-    elif "fraud" in cols:
+    if "fraud" in cols:
         return "Financial Fraud", "fraud"
-    elif "risk" in cols:
+    if "risk" in cols:
         return "General Risk", "risk"
     for col in df.columns:
-        if df[col].nunique() == 2:
+        if df[col].dropna().nunique() == 2:
             return "General Finance", col
     return "General Finance", None
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# PREPROCESSING
+# PREPROCESSING & FEATURE SCALING
 # ──────────────────────────────────────────────────────────────────────────────
-def preprocess_data(df: pd.DataFrame, target_col: str) -> tuple:
-    df_proc = df.copy()
-    drop_cols: list = []
+_ID_PATTERN = re.compile(
+    r"^(?:id|index|unnamed:_0|rownum|rownumber|name|surname|first_name|last_name|"
+    r"customer_name|full_name)$|"
+    r"(?:^|_)(?:id|rownum|rownumber|surname)(?:$|_)|"
+    r"(?:customer|user|client|account|transaction|loan|record|row)id$"
+)
+
+
+def is_identifier_column(col_name: str) -> bool:
+    """Detect non-predictive ID or name columns without matching words like 'paid' or 'valid'."""
+    return bool(_ID_PATTERN.search(col_name.lower()))
+
+
+def preprocess_data(df: pd.DataFrame, target_col: str) -> tuple[pd.DataFrame, pd.Series, dict]:
+    df_proc = df.dropna(subset=[target_col]).copy()
+
+    drop_cols: list[str] = []
     for col in df_proc.columns:
         if col == target_col:
             continue
-        lc = col.lower()
-        if any(kw in lc for kw in ("id", "name", "surname", "rownum")):
+        if is_identifier_column(col):
             drop_cols.append(col)
         elif df_proc[col].dtype == "object" and df_proc[col].nunique() > 50:
             drop_cols.append(col)
@@ -496,21 +511,56 @@ def preprocess_data(df: pd.DataFrame, target_col: str) -> tuple:
     for col in cat_feature_cols:
         df_proc[col] = df_proc[col].fillna("MISSING").astype(str)
 
-    cat_mappings: dict = {col: sorted(df_proc[col].unique().tolist()) for col in cat_feature_cols}
+    cat_mappings = {col: sorted(df_proc[col].unique().tolist()) for col in cat_feature_cols}
 
     le = LabelEncoder()
-    if df_proc[target_col].dtype == "object":
+    if df_proc[target_col].dtype in ("object", "bool"):
         df_proc[target_col] = le.fit_transform(df_proc[target_col].astype(str))
     else:
-        df_proc[target_col] = df_proc[target_col].astype(int)
+        df_proc[target_col] = le.fit_transform(df_proc[target_col])
 
     X = df_proc.drop(columns=[target_col])
-    y = df_proc[target_col]
+    y = pd.Series(df_proc[target_col].astype(int), index=df_proc.index, name=target_col)
     return X, y, cat_mappings
 
 
+def make_processed(
+    X_raw_df: pd.DataFrame,
+    ohe: Optional[OneHotEncoder],
+    imputer: Optional[SimpleImputer],
+    cat_cols: list[str],
+    num_cols: list[str],
+) -> pd.DataFrame:
+    """Transform raw features into the numeric + one-hot matrix expected by trained models."""
+    if cat_cols and ohe is not None:
+        ohe_part = ohe.transform(X_raw_df[cat_cols])
+        ohe_names = ohe.get_feature_names_out(cat_cols).tolist()
+    else:
+        ohe_part, ohe_names = np.empty((len(X_raw_df), 0)), []
+
+    if num_cols and imputer is not None:
+        num_part = imputer.transform(X_raw_df[num_cols])
+    else:
+        num_part = np.empty((len(X_raw_df), 0))
+
+    return pd.DataFrame(np.hstack([num_part, ohe_part]), columns=num_cols + ohe_names)
+
+
+def scale_numeric_columns(
+    X_df: pd.DataFrame,
+    scaler: Optional[StandardScaler],
+    num_cols: list[str],
+) -> pd.DataFrame:
+    """Apply StandardScaler strictly to numeric columns, preserving one-hot indicators."""
+    X_scaled = X_df.copy()
+    valid_num_cols = [c for c in num_cols if c in X_scaled.columns]
+    if scaler is not None and valid_num_cols:
+        X_scaled[valid_num_cols] = scaler.transform(X_scaled[valid_num_cols])
+    return X_scaled
+
+
 # ──────────────────────────────────────────────────────────────────────────────
-# TRAINING
+# MODEL TRAINING PIPELINE
 # ──────────────────────────────────────────────────────────────────────────────
 def train_all_models(X_train_raw, X_test_raw, y_train, y_test, progress_bar) -> tuple:
     cat_cols = X_train_raw.select_dtypes(include="object").columns.tolist()
@@ -526,52 +576,57 @@ def train_all_models(X_train_raw, X_test_raw, y_train, y_test, progress_bar) -> 
         ohe_test  = ohe.transform(X_test_raw[cat_cols])
         ohe_cols  = ohe.get_feature_names_out(cat_cols).tolist()
     else:
+        ohe = None
         ohe_train = np.empty((len(X_train_raw), 0))
         ohe_test  = np.empty((len(X_test_raw), 0))
         ohe_cols  = []
-    progress_bar.progress(15, "OHE fitted ✓")
+    progress_bar.progress(15, "One-Hot Encoder fitted")
 
-    imputer = SimpleImputer(strategy="median")
     if num_cols:
+        imputer = SimpleImputer(strategy="median")
         num_train = imputer.fit_transform(X_train_raw[num_cols])
         num_test  = imputer.transform(X_test_raw[num_cols])
     else:
+        imputer = None
         num_train = np.empty((len(X_train_raw), 0))
         num_test  = np.empty((len(X_test_raw), 0))
-    progress_bar.progress(25, "Imputer fitted ✓")
+    progress_bar.progress(25, "Median Imputer fitted")
 
-    X_train = pd.DataFrame(np.hstack([num_train, ohe_train]), columns=num_cols + ohe_cols)
-    X_test  = pd.DataFrame(np.hstack([num_test,  ohe_test]),  columns=num_cols + ohe_cols)
     final_feature_cols = num_cols + ohe_cols
+    X_train = pd.DataFrame(np.hstack([num_train, ohe_train]), columns=final_feature_cols)
+    X_test  = pd.DataFrame(np.hstack([num_test,  ohe_test]),  columns=final_feature_cols)
 
     class_counts = y_train.value_counts()
     if len(class_counts) < 2:
-        raise ValueError(f"Only one class in training set: {class_counts.index[0]}")
-    neg_count = int(class_counts.get(0, 1))
-    pos_count = int(class_counts.get(1, 1))
-    imbalance_ratio = float(min(max(neg_count / pos_count, 1.0), 100.0))
+        raise ValueError(f"Training split contains only one class: {class_counts.index[0]}")
+    imbalance_ratio = float(min(max(int(class_counts.get(0, 1)) / int(class_counts.get(1, 1)), 1.0), 100.0))
 
-    scaler     = StandardScaler()
-    X_train_sc = scaler.fit_transform(X_train)
-    X_test_sc  = scaler.transform(X_test)
+    scaler: Optional[StandardScaler] = None
+    if num_cols:
+        scaler = StandardScaler()
+        scaler.fit(X_train[num_cols])
+
+    X_train_sc = scale_numeric_columns(X_train, scaler, num_cols)
+    X_test_sc  = scale_numeric_columns(X_test, scaler, num_cols)
 
     models: dict = {
         "Logistic Regression": LogisticRegression(max_iter=1000, random_state=42, class_weight="balanced"),
-        "Random Forest":       RandomForestClassifier(n_estimators=100, random_state=42, n_jobs=-1, class_weight="balanced"),
-        "XGBoost":             xgb.XGBClassifier(n_estimators=100, random_state=42, eval_metric="logloss", verbosity=0, scale_pos_weight=imbalance_ratio),
+        "Random Forest": RandomForestClassifier(n_estimators=100, random_state=42, n_jobs=-1, class_weight="balanced"),
+        "XGBoost": xgb.XGBClassifier(
+            n_estimators=100, random_state=42, eval_metric="logloss",
+            verbosity=0, scale_pos_weight=imbalance_ratio,
+        ),
     }
 
     results: dict = {}
     for step_i, (name, model) in enumerate(models.items()):
-        progress_bar.progress(30 + step_i * 23, f"Training {name}…")
+        progress_bar.progress(30 + step_i * 23, f"Training {name}...")
         if name == "Logistic Regression":
             model.fit(X_train_sc, y_train)
-            y_pred = model.predict(X_test_sc)
-            y_prob = model.predict_proba(X_test_sc)[:, 1]
+            y_pred, y_prob, cv_X = model.predict(X_test_sc), model.predict_proba(X_test_sc)[:, 1], X_train_sc
         else:
             model.fit(X_train, y_train)
-            y_pred = model.predict(X_test)
-            y_prob = model.predict_proba(X_test)[:, 1]
+            y_pred, y_prob, cv_X = model.predict(X_test), model.predict_proba(X_test)[:, 1], X_train
 
         acc = accuracy_score(y_test, y_pred)
         f1  = f1_score(y_test, y_pred, average="macro")
@@ -580,10 +635,8 @@ def train_all_models(X_train_raw, X_test_raw, y_train, y_test, progress_bar) -> 
         except Exception:
             auc = 0.0
         try:
-            cv_X      = X_train_sc if name == "Logistic Regression" else X_train
             cv_scores = cross_val_score(model, cv_X, y_train, cv=5, scoring="roc_auc", n_jobs=-1)
-            cv_mean = float(cv_scores.mean())
-            cv_std  = float(cv_scores.std())
+            cv_mean, cv_std = float(cv_scores.mean()), float(cv_scores.std())
         except Exception:
             cv_mean, cv_std = 0.0, 0.0
 
@@ -593,30 +646,14 @@ def train_all_models(X_train_raw, X_test_raw, y_train, y_test, progress_bar) -> 
             "cv_auc_mean": cv_mean, "cv_auc_std": cv_std,
         }
 
-    progress_bar.progress(100, "All models trained ✓")
+    progress_bar.progress(100, "Training complete")
     return results, ohe, imputer, scaler, final_feature_cols
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# MAKE PROCESSED (SHAP)
+# VISUALIZATION FUNCTIONS
 # ──────────────────────────────────────────────────────────────────────────────
-def make_processed(X_raw_df, ohe, imputer, cat_cols, num_cols) -> pd.DataFrame:
-    if cat_cols:
-        ohe_part  = ohe.transform(X_raw_df[cat_cols])
-        ohe_names = ohe.get_feature_names_out(cat_cols).tolist()
-    else:
-        ohe_part, ohe_names = np.empty((len(X_raw_df), 0)), []
-    if num_cols:
-        num_part = imputer.transform(X_raw_df[num_cols])
-    else:
-        num_part = np.empty((len(X_raw_df), 0))
-    return pd.DataFrame(np.hstack([num_part, ohe_part]), columns=num_cols + ohe_names)
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# PLOT HELPERS — Bloomberg style with gradient fills
-# ──────────────────────────────────────────────────────────────────────────────
-def plot_roc_premium(results: dict, y_test):
+def plot_roc_comparison(results: dict, y_test):
     fig, ax = terminal_fig((7, 4))
     for (name, res), col in zip(results.items(), MODEL_COLORS):
         try:
@@ -625,165 +662,125 @@ def plot_roc_premium(results: dict, y_test):
             ax.fill_between(fpr, tpr, alpha=0.06, color=col)
         except Exception:
             pass
-    ax.plot([0, 1], [0, 1], "--", color=C_GRID, lw=1, alpha=0.6)
-    ax.set_xlabel("FALSE POSITIVE RATE", color=C_TEXT_DIM, fontsize=7, labelpad=6)
-    ax.set_ylabel("TRUE POSITIVE RATE", color=C_TEXT_DIM, fontsize=7, labelpad=6)
-    ax.set_title("ROC CURVE COMPARISON", color=C_ACCENT, fontsize=9, pad=8,
-                 fontfamily="monospace", fontweight="bold")
-    legend = ax.legend(facecolor=C_CARD, edgecolor=C_BORDER, labelcolor=C_TEXT,
-                       fontsize=7.5, framealpha=0.9)
-    ax.set_xlim(0, 1); ax.set_ylim(0, 1)
+    ax.plot([0, 1], [0, 1], "--", color=C_TEXT_DIM, lw=1, alpha=0.6)
+    ax.set_xlabel("FALSE POSITIVE RATE", color=C_TEXT_DIM, fontsize=7.5, labelpad=6)
+    ax.set_ylabel("TRUE POSITIVE RATE", color=C_TEXT_DIM, fontsize=7.5, labelpad=6)
+    ax.set_title("ROC CURVE COMPARISON", color=C_ACCENT, fontsize=9, pad=8, fontfamily="monospace", fontweight="bold")
+    ax.legend(facecolor=C_CARD, edgecolor=C_BORDER, labelcolor=C_TEXT, fontsize=7.5, framealpha=0.9)
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
     plt.tight_layout(pad=1.2)
     return fig
 
 
-def plot_confusion_premium(y_test, y_pred, title: str):
+def plot_confusion_matrix_chart(y_test, y_pred, title: str):
     cm = confusion_matrix(y_test, y_pred)
     fig, ax = terminal_fig((4.5, 3.5))
-    cmap = plt.cm.colors.LinearSegmentedColormap.from_list(
-        "bb", [C_CARD, C_ACCENT + "88", C_ACCENT], N=256
+    cmap = plt.cm.colors.LinearSegmentedColormap.from_list("terminal_cmap", [C_CARD, C_ACCENT + "88", C_ACCENT], N=256)
+    sns.heatmap(
+        cm, annot=True, fmt="d", cmap=cmap, ax=ax, linewidths=1, linecolor=C_BG,
+        annot_kws={"size": 13, "color": "white", "fontfamily": "monospace", "fontweight": "bold"},
     )
-    sns.heatmap(cm, annot=True, fmt="d", cmap=cmap, ax=ax,
-                linewidths=1, linecolor=C_BG,
-                annot_kws={"size": 13, "color": "white", "fontfamily": "monospace", "fontweight": "bold"})
     ax.set_title(title, color=C_ACCENT, fontsize=8, pad=8, fontfamily="monospace")
-    ax.set_xlabel("PREDICTED", color=C_TEXT_DIM, fontsize=7)
-    ax.set_ylabel("ACTUAL", color=C_TEXT_DIM, fontsize=7)
+    ax.set_xlabel("PREDICTED", color=C_TEXT_DIM, fontsize=7.5)
+    ax.set_ylabel("ACTUAL", color=C_TEXT_DIM, fontsize=7.5)
     plt.tight_layout(pad=1.0)
     return fig
 
 
-def plot_feature_importance_premium(model, feature_names: list, title: str):
+def plot_feature_importance(model, feature_names: list[str], title: str):
     if hasattr(model, "feature_importances_"):
         imp = model.feature_importances_
     elif hasattr(model, "coef_"):
         imp = np.abs(model.coef_[0])
     else:
         return None
+
     fi = pd.Series(imp, index=feature_names).sort_values(ascending=True).tail(15)
     n = len(fi)
     fig, ax = terminal_fig((7, max(3.5, n * 0.38)))
-
     colors = plt.cm.YlOrRd(np.linspace(0.35, 1.0, n))
     bars = ax.barh(fi.index, fi.values, color=colors, edgecolor="none", height=0.65)
-
-    # Gradient glow effect on bars
     for bar, val, col in zip(bars, fi.values, colors):
-        ax.barh(bar.get_y() + bar.get_height() / 2, val * 0.95,
-                height=0.2, left=0, color=col, alpha=0.3, edgecolor="none")
+        ax.barh(bar.get_y() + bar.get_height() / 2, val * 0.95, height=0.2, left=0, color=col, alpha=0.3, edgecolor="none")
 
-    ax.set_title(f"FEATURE IMPORTANCE — {title.upper()}", color=C_ACCENT,
-                 fontsize=8, pad=8, fontfamily="monospace", fontweight="bold")
-    ax.set_xlabel("IMPORTANCE SCORE", color=C_TEXT_DIM, fontsize=7)
-    ax.tick_params(labelsize=7.5)
+    ax.set_title(f"FEATURE IMPORTANCE — {title.upper()}", color=C_ACCENT, fontsize=8, pad=8, fontfamily="monospace", fontweight="bold")
+    ax.set_xlabel("IMPORTANCE SCORE", color=C_TEXT_DIM, fontsize=7.5)
+    ax.tick_params(labelsize=8, colors=C_TEXT)
     plt.tight_layout(pad=1.2)
     return fig
 
 
-def plot_distribution_premium(series: pd.Series, col_name: str, is_numeric: bool):
+def plot_distribution(series: pd.Series, col_name: str, is_numeric: bool):
     fig, ax = terminal_fig((6, 3))
-    if is_numeric:
-        n, bins, patches = ax.hist(series.dropna(), bins=40, edgecolor="none", alpha=0.0)
-        for i, (patch, bin_left) in enumerate(zip(patches, bins)):
-            t = i / len(patches)
-            patch.set_facecolor(plt.cm.cool(t * 0.6 + 0.2))
-            patch.set_alpha(0.85)
-        # Fill under curve
-        ax.fill_between(
-            [(bins[i] + bins[i+1]) / 2 for i in range(len(bins)-1)],
-            n, alpha=0.15, color=C_ACCENT
-        )
-        try:
-            from scipy.stats import gaussian_kde
-            kde = gaussian_kde(series.dropna())
-            xs = np.linspace(series.min(), series.max(), 200)
-            ys = kde(xs) * len(series) * (bins[1] - bins[0])
-            ax.plot(xs, ys, color=C_ACCENT, lw=2, alpha=0.9)
-            ax.fill_between(xs, ys, alpha=0.08, color=C_ACCENT)
-        except Exception:
-            pass
-    else:
-        vc = series.value_counts().head(12)
-        colors = [C_ACCENT, C_GREEN, C_ACCENT2, C_YELLOW, C_RED] * 3
-        bars = ax.bar(range(len(vc)), vc.values, color=colors[:len(vc)], edgecolor="none", width=0.7)
-        ax.set_xticks(range(len(vc)))
-        ax.set_xticklabels(vc.index, rotation=30, ha="right", fontsize=7)
-        for bar, val in zip(bars, vc.values):
-            ax.fill_between(
-                [bar.get_x(), bar.get_x() + bar.get_width()],
-                [0, 0], [val, val], alpha=0.15,
-                color=bar.get_facecolor()
-            )
+    clean_series = series.dropna()
 
-    ax.set_title(f"DISTRIBUTION: {col_name.upper()}", color=C_ACCENT,
-                 fontsize=8, pad=8, fontfamily="monospace", fontweight="bold")
-    ax.set_xlabel(col_name.upper(), color=C_TEXT_DIM, fontsize=7)
-    ax.set_ylabel("COUNT / DENSITY", color=C_TEXT_DIM, fontsize=7)
+    if is_numeric and not clean_series.empty:
+        n, bins, patches = ax.hist(clean_series, bins=40, edgecolor="none", alpha=0.0)
+        if len(patches) > 0:
+            for i, patch in enumerate(patches):
+                patch.set_facecolor(plt.cm.cool((i / len(patches)) * 0.6 + 0.2))
+                patch.set_alpha(0.85)
+            ax.fill_between([(bins[i] + bins[i + 1]) / 2 for i in range(len(bins) - 1)], n, alpha=0.15, color=C_ACCENT)
+        if clean_series.nunique() > 1:
+            try:
+                from scipy.stats import gaussian_kde
+                kde = gaussian_kde(clean_series)
+                xs = np.linspace(clean_series.min(), clean_series.max(), 200)
+                ys = kde(xs) * len(clean_series) * (bins[1] - bins[0])
+                ax.plot(xs, ys, color=C_ACCENT, lw=2, alpha=0.9)
+                ax.fill_between(xs, ys, alpha=0.08, color=C_ACCENT)
+            except Exception:
+                pass
+    else:
+        vc = clean_series.value_counts().head(12)
+        colors = [C_ACCENT, C_GREEN, C_ACCENT2, C_YELLOW, C_RED] * 3
+        bars = ax.bar(range(len(vc)), vc.values, color=colors[: len(vc)], edgecolor="none", width=0.7)
+        ax.set_xticks(range(len(vc)))
+        ax.set_xticklabels(vc.index.astype(str), rotation=30, ha="right", fontsize=7.5, color=C_TEXT)
+        for bar, val in zip(bars, vc.values):
+            ax.fill_between([bar.get_x(), bar.get_x() + bar.get_width()], [0, 0], [val, val], alpha=0.15, color=bar.get_facecolor())
+
+    ax.set_title(f"DISTRIBUTION: {col_name.upper()}", color=C_ACCENT, fontsize=8, pad=8, fontfamily="monospace", fontweight="bold")
+    ax.set_xlabel(col_name.upper(), color=C_TEXT_DIM, fontsize=7.5)
+    ax.set_ylabel("COUNT / DENSITY", color=C_TEXT_DIM, fontsize=7.5)
     plt.tight_layout(pad=1.2)
     return fig
 
 
 def plot_risk_gauge(probability: float):
-    """Semicircular risk gauge — Bloomberg style."""
+    """Render a semicircular risk gauge chart."""
     fig, ax = plt.subplots(figsize=(5, 3), subplot_kw=dict(aspect="equal"))
     fig.patch.set_facecolor(C_BG)
     ax.set_facecolor(C_BG)
 
-    # Background arc zones
-    theta = np.linspace(np.pi, 0, 300)
     r_outer, r_inner = 1.0, 0.55
+    segments = [
+        (np.linspace(np.pi, np.pi * 0.6, 100), C_GREEN),
+        (np.linspace(np.pi * 0.6, np.pi * 0.3, 100), C_YELLOW),
+        (np.linspace(np.pi * 0.3, 0, 100), C_RED),
+    ]
+    for t_seg, col in segments:
+        ax.fill_between(np.cos(t_seg), np.sin(t_seg) * r_inner, np.sin(t_seg) * r_outer, color=col, alpha=0.28)
+        ax.plot(np.cos(t_seg) * r_outer, np.sin(t_seg) * r_outer, color=col, lw=2, alpha=0.9)
+        ax.plot(np.cos(t_seg) * r_inner, np.sin(t_seg) * r_inner, color=col, lw=1, alpha=0.5)
 
-    # Safe zone (0–0.4)
-    t1 = np.linspace(np.pi, np.pi * 0.6, 100)
-    ax.fill_between(np.cos(t1), np.sin(t1) * r_inner, np.sin(t1) * r_outer,
-                    color=C_GREEN, alpha=0.25)
-
-    # Warning zone (0.4–0.7)
-    t2 = np.linspace(np.pi * 0.6, np.pi * 0.3, 100)
-    ax.fill_between(np.cos(t2), np.sin(t2) * r_inner, np.sin(t2) * r_outer,
-                    color=C_YELLOW, alpha=0.25)
-
-    # Danger zone (0.7–1.0)
-    t3 = np.linspace(np.pi * 0.3, 0, 100)
-    ax.fill_between(np.cos(t3), np.sin(t3) * r_inner, np.sin(t3) * r_outer,
-                    color=C_RED, alpha=0.25)
-
-    # Arc outlines
-    for t_seg, col in [(t1, C_GREEN), (t2, C_YELLOW), (t3, C_RED)]:
-        ax.plot(np.cos(t_seg) * r_outer, np.sin(t_seg) * r_outer, color=col, lw=2, alpha=0.8)
-        ax.plot(np.cos(t_seg) * r_inner, np.sin(t_seg) * r_inner, color=col, lw=1, alpha=0.4)
-
-    # Needle
     angle = np.pi * (1 - probability)
-    needle_len = 0.72
-    nx = np.cos(angle) * needle_len
-    ny = np.sin(angle) * needle_len
     needle_color = C_GREEN if probability < 0.4 else (C_YELLOW if probability < 0.7 else C_RED)
+    ax.annotate(
+        "", xy=(np.cos(angle) * 0.72, np.sin(angle) * 0.72), xytext=(0, 0),
+        arrowprops=dict(arrowstyle="-|>", color=needle_color, lw=2.5, mutation_scale=14),
+    )
+    ax.plot(0, 0, "o", color=needle_color, markersize=8, markerfacecolor=C_CARD, markeredgewidth=2)
 
-    ax.annotate("", xy=(nx, ny), xytext=(0, 0),
-                arrowprops=dict(arrowstyle="-|>", color=needle_color,
-                                lw=2.5, mutation_scale=14,
-                                connectionstyle="arc3,rad=0"))
-    ax.plot(0, 0, "o", color=needle_color, markersize=8,
-            markerfacecolor=C_CARD, markeredgewidth=2)
+    ax.text(-1.12, -0.08, "LOW", color=C_GREEN, fontsize=7.5, fontfamily="monospace", ha="center", fontweight="bold")
+    ax.text(0, 1.08, "MED", color=C_YELLOW, fontsize=7.5, fontfamily="monospace", ha="center", fontweight="bold")
+    ax.text(1.12, -0.08, "HIGH", color=C_RED, fontsize=7.5, fontfamily="monospace", ha="center", fontweight="bold")
+    ax.text(0, -0.28, f"{probability * 100:.1f}%", color=needle_color, fontsize=18, fontfamily="monospace", ha="center", va="center", fontweight="bold")
+    ax.text(0, -0.46, "RISK PROBABILITY", color=C_TEXT_DIM, fontsize=7, fontfamily="monospace", ha="center", va="center")
 
-    # Labels
-    ax.text(-1.08, -0.15, "LOW", color=C_GREEN, fontsize=7,
-            fontfamily="monospace", ha="center", fontweight="bold")
-    ax.text(0,     0.55,  "MED", color=C_YELLOW, fontsize=7,
-            fontfamily="monospace", ha="center", fontweight="bold")
-    ax.text(1.08,  -0.15, "HIGH", color=C_RED, fontsize=7,
-            fontfamily="monospace", ha="center", fontweight="bold")
-
-    # Central probability display
-    ax.text(0, -0.28, f"{probability*100:.1f}%",
-            color=needle_color, fontsize=18, fontfamily="monospace",
-            ha="center", va="center", fontweight="bold")
-    ax.text(0, -0.46, "RISK PROBABILITY",
-            color=C_TEXT_DIM, fontsize=6.5, fontfamily="monospace",
-            ha="center", va="center")
-
-    ax.set_xlim(-1.3, 1.3); ax.set_ylim(-0.6, 1.15)
+    ax.set_xlim(-1.3, 1.3)
+    ax.set_ylim(-0.6, 1.2)
     ax.axis("off")
     plt.tight_layout(pad=0.5)
     return fig
@@ -791,23 +788,12 @@ def plot_risk_gauge(probability: float):
 
 def plot_prob_bars(pred_prob: np.ndarray):
     fig, ax = terminal_fig((6, 1.8))
-    labels = ["LOW RISK", "HIGH RISK"]
-    colors = [C_GREEN, C_RED]
-    y_pos  = [0.65, 0.1]
-
-    for i, (val, col, lbl, yp) in enumerate(zip(pred_prob, colors, labels, y_pos)):
-        # Background track
+    for val, col, lbl, yp in zip(pred_prob, [C_GREEN, C_RED], ["LOW RISK", "HIGH RISK"], [0.65, 0.1]):
         ax.barh(yp, 1.0, height=0.25, color=C_GRID, left=0, edgecolor="none")
-        # Value bar
         ax.barh(yp, val, height=0.25, color=col, left=0, edgecolor="none", alpha=0.9)
-        # Glow
-        ax.barh(yp, val, height=0.08, color=col, left=0, edgecolor="none", alpha=0.35)
-        ax.text(1.02, yp, f"{val*100:.1f}%", color=col, fontsize=8.5,
-                fontfamily="monospace", fontweight="bold", va="center")
-        ax.text(-0.01, yp, lbl, color=C_TEXT_DIM, fontsize=6.5,
-                fontfamily="monospace", va="center", ha="right")
-
-    ax.set_xlim(-0.22, 1.18)
+        ax.text(1.02, yp, f"{val * 100:.1f}%", color=col, fontsize=8.5, fontfamily="monospace", fontweight="bold", va="center")
+        ax.text(-0.02, yp, lbl, color=C_TEXT, fontsize=7, fontfamily="monospace", va="center", ha="right")
+    ax.set_xlim(-0.24, 1.18)
     ax.set_ylim(-0.1, 1.0)
     ax.axis("off")
     plt.tight_layout(pad=0.5)
@@ -819,38 +805,27 @@ def plot_prob_bars(pred_prob: np.ndarray):
 # ──────────────────────────────────────────────────────────────────────────────
 def generate_pdf_report(df, results, best_name, target_col, context) -> bytes:
     try:
-        from reportlab.lib.pagesizes import A4
         from reportlab.lib import colors as rl_colors
-        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import ParagraphStyle
         from reportlab.lib.units import cm
+        from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
         buf = io.BytesIO()
-        doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=1.5*cm, bottomMargin=1.5*cm,
-                                leftMargin=2*cm, rightMargin=2*cm)
-        styles = getSampleStyleSheet()
+        doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=1.5 * cm, bottomMargin=1.5 * cm, leftMargin=2 * cm, rightMargin=2 * cm)
+        bg_col, cyan, dim = rl_colors.HexColor("#0a0a0f"), rl_colors.HexColor("#00d4ff"), rl_colors.HexColor("#e2eef5")
 
-        BG   = rl_colors.HexColor("#0a0a0f")
-        CYAN = rl_colors.HexColor("#00d4ff")
-        GRN  = rl_colors.HexColor("#00ff88")
-        DIM  = rl_colors.HexColor("#a8c4d4")
-        WHITE = rl_colors.white
+        title_style = ParagraphStyle("title", fontSize=16, textColor=cyan, fontName="Courier-Bold", spaceAfter=4)
+        sub_style   = ParagraphStyle("sub",   fontSize=8,  textColor=dim,  fontName="Courier", spaceAfter=12)
+        head_style  = ParagraphStyle("head",  fontSize=10, textColor=cyan, fontName="Courier-Bold", spaceAfter=6, spaceBefore=12)
 
-        title_style = ParagraphStyle("title", fontSize=16, textColor=CYAN,
-                                     fontName="Courier-Bold", spaceAfter=4)
-        sub_style   = ParagraphStyle("sub",   fontSize=8,  textColor=DIM,
-                                     fontName="Courier", spaceAfter=12)
-        head_style  = ParagraphStyle("head",  fontSize=10, textColor=CYAN,
-                                     fontName="Courier-Bold", spaceAfter=6, spaceBefore=12)
-        body_style  = ParagraphStyle("body",  fontSize=8,  textColor=DIM,
-                                     fontName="Courier", spaceAfter=4)
+        story = [
+            Paragraph("GCC RISK INTELLIGENCE TERMINAL", title_style),
+            Paragraph(f"AUTOMATED RISK REPORT  ·  CONTEXT: {context.upper()}  ·  TARGET: {target_col.upper()}", sub_style),
+            Spacer(1, 0.3 * cm),
+            Paragraph("DATASET SUMMARY", head_style),
+        ]
 
-        story = []
-        story.append(Paragraph("GCC RISK INTELLIGENCE TERMINAL", title_style))
-        story.append(Paragraph(f"AUTOMATED RISK REPORT  ·  CONTEXT: {context.upper()}  ·  TARGET: {target_col.upper()}", sub_style))
-        story.append(Spacer(1, 0.3*cm))
-
-        story.append(Paragraph("DATASET SUMMARY", head_style))
         data_rows = [
             ["METRIC", "VALUE"],
             ["Total Records", f"{len(df):,}"],
@@ -859,167 +834,226 @@ def generate_pdf_report(df, results, best_name, target_col, context) -> bytes:
             ["Missing Values", f"{df.isnull().sum().sum():,}"],
             ["Context", context],
         ]
-        tbl = Table(data_rows, colWidths=[8*cm, 8*cm])
-        tbl.setStyle(TableStyle([
-            ("BACKGROUND", (0,0), (-1,0), CYAN),
-            ("TEXTCOLOR",  (0,0), (-1,0), BG),
-            ("FONTNAME",   (0,0), (-1,-1), "Courier"),
-            ("FONTSIZE",   (0,0), (-1,-1), 8),
-            ("ROWBACKGROUNDS", (0,1), (-1,-1), [rl_colors.HexColor("#13131f"), rl_colors.HexColor("#0f0f1a")]),
-            ("TEXTCOLOR",  (0,1), (-1,-1), DIM),
-            ("GRID",       (0,0), (-1,-1), 0.5, rl_colors.HexColor("#1e2d40")),
-            ("PADDING",    (0,0), (-1,-1), 6),
-        ]))
+        tbl_style = TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), cyan),
+            ("TEXTCOLOR",  (0, 0), (-1, 0), bg_col),
+            ("FONTNAME",   (0, 0), (-1, -1), "Courier"),
+            ("FONTSIZE",   (0, 0), (-1, -1), 7.5),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [rl_colors.HexColor("#13131f"), rl_colors.HexColor("#0f0f1a")]),
+            ("TEXTCOLOR",  (0, 1), (-1, -1), dim),
+            ("GRID",       (0, 0), (-1, -1), 0.5, rl_colors.HexColor("#24364d")),
+            ("PADDING",    (0, 0), (-1, -1), 5),
+        ])
+        tbl = Table(data_rows, colWidths=[8 * cm, 8 * cm])
+        tbl.setStyle(tbl_style)
         story.append(tbl)
 
         story.append(Paragraph("MODEL PERFORMANCE LEADERBOARD", head_style))
         model_rows = [["MODEL", "ACCURACY", "F1 MACRO", "AUC (TEST)", "CV AUC", "RANK"]]
-        sorted_models = sorted(results.items(), key=lambda x: x[1]["auc"], reverse=True)
-        for rank, (name, r) in enumerate(sorted_models, 1):
+        for rank, (name, r) in enumerate(sorted(results.items(), key=lambda x: x[1]["auc"], reverse=True), 1):
             model_rows.append([
                 name, f"{r['accuracy']:.4f}", f"{r['f1']:.4f}", f"{r['auc']:.4f}",
                 f"{r['cv_auc_mean']:.3f}±{r['cv_auc_std']:.3f}",
                 f"#{rank} {'★ BEST' if name == best_name else ''}",
             ])
-        tbl2 = Table(model_rows, colWidths=[4.5*cm, 2.5*cm, 2.5*cm, 2.5*cm, 3*cm, 2*cm])
-        tbl2.setStyle(TableStyle([
-            ("BACKGROUND", (0,0), (-1,0), CYAN),
-            ("TEXTCOLOR",  (0,0), (-1,0), BG),
-            ("FONTNAME",   (0,0), (-1,-1), "Courier"),
-            ("FONTSIZE",   (0,0), (-1,-1), 7.5),
-            ("ROWBACKGROUNDS", (0,1), (-1,-1), [rl_colors.HexColor("#13131f"), rl_colors.HexColor("#0f0f1a")]),
-            ("TEXTCOLOR",  (0,1), (-1,-1), DIM),
-            ("GRID",       (0,0), (-1,-1), 0.5, rl_colors.HexColor("#1e2d40")),
-            ("PADDING",    (0,0), (-1,-1), 5),
-        ]))
+        tbl2 = Table(model_rows, colWidths=[4.5 * cm, 2.5 * cm, 2.5 * cm, 2.5 * cm, 3 * cm, 2 * cm])
+        tbl2.setStyle(tbl_style)
         story.append(tbl2)
-
-        story.append(Spacer(1, 0.5*cm))
-        story.append(Paragraph(
-            "Report generated by GCC Risk Intelligence Terminal · Production ML Pipeline · Zero-Leakage Architecture",
-            ParagraphStyle("foot", fontSize=7, textColor=rl_colors.HexColor("#4a6070"), fontName="Courier")
-        ))
-
+        story.append(Spacer(1, 0.5 * cm))
+        story.append(
+            Paragraph(
+                "Generated by GCC Risk Intelligence Terminal · Zero-Leakage ML Pipeline",
+                ParagraphStyle("foot", fontSize=7, textColor=rl_colors.HexColor("#8fa8bc"), fontName="Courier"),
+            )
+        )
         doc.build(story)
         buf.seek(0)
         return buf.read()
-
     except ImportError:
         return b""
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# SIDEBAR
+# GEMINI DATA ASSISTANT HELPERS
+# ──────────────────────────────────────────────────────────────────────────────
+@st.cache_data(ttl=3600, show_spinner=False)
+def resolve_gemini_model(api_key: str) -> Optional[str]:
+    """Resolve and cache the best available Gemini text generation model for the configured API key."""
+    genai.configure(api_key=api_key)
+    valid_models = [
+        m.name.replace("models/", "")
+        for m in genai.list_models()
+        if "generateContent" in m.supported_generation_methods
+    ]
+    if not valid_models:
+        return None
+    for preferred in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro"):
+        for available in valid_models:
+            if preferred in available:
+                return available
+    return valid_models[0]
+
+
+def build_data_context(df: pd.DataFrame, target_col: str, context: str, results: Optional[dict] = None) -> str:
+    ctx_parts = [
+        f"DATASET CONTEXT: {context}",
+        f"TARGET COLUMN: {target_col} (binary values: {df[target_col].dropna().unique().tolist()})",
+        f"SHAPE: {df.shape[0]:,} rows x {df.shape[1]} columns",
+        f"COLUMNS: {', '.join(df.columns.tolist())}",
+        f"TARGET DISTRIBUTION: {dict(df[target_col].value_counts().items())}",
+        f"TOTAL MISSING VALUES: {int(df.isnull().sum().sum()):,}",
+    ]
+    num_cols = df.select_dtypes(include="number").columns.tolist()
+    if num_cols:
+        ctx_parts.append(f"NUMERIC SUMMARY (top 8 columns):\n{df[num_cols[:8]].describe().round(2).to_string()}")
+    if results:
+        best = max(results, key=lambda k: results[k]["auc"])
+        ctx_parts.append(
+            f"BEST ML MODEL: {best} "
+            f"(AUC={results[best]['auc']:.3f}, F1={results[best]['f1']:.3f}, Accuracy={results[best]['accuracy']:.3f})"
+        )
+    return "\n\n".join(ctx_parts)
+
+
+def ask_data_assistant(question: str, data_context: str, chat_history: list[dict]) -> str:
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        return "Configuration Error: `GEMINI_API_KEY` was not found in your environment or `.env` file."
+    chosen_model = None
+    try:
+        chosen_model = resolve_gemini_model(api_key)
+        if not chosen_model:
+            return "API Error: No compatible Gemini text generation models are enabled for this API key."
+        genai.configure(api_key=api_key)
+        model = genai.GenerativeModel(chosen_model)
+        formatted_history = [
+            {"role": "user" if msg["role"] == "user" else "model", "parts": [msg["content"]]}
+            for msg in chat_history[-6:]
+        ]
+        chat = model.start_chat(history=formatted_history)
+        prompt = (
+            "You are a senior quantitative risk and data analyst.\n"
+            "Use ONLY the dataset context provided below to answer the user's question.\n"
+            f"Dataset Context:\n{data_context}\n\n"
+            f"User Question: {question}\n\n"
+            "Provide a clear, concise, and accurate answer grounded in the numbers above. "
+            "If the requested detail is not present in the context, state that explicitly. "
+            "Respond in the same language as the user."
+        )
+        return chat.send_message(prompt).text
+    except Exception as exc:
+        return f"API Error ({chosen_model or 'unresolved model'}): {exc}"
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# SIDEBAR & SESSION MANAGEMENT
 # ──────────────────────────────────────────────────────────────────────────────
 st.sidebar.markdown(f"""
-<div style="font-family:'IBM Plex Mono',monospace; font-size:0.65rem; color:{C_TEXT_DIM};
+<div style="font-family:'IBM Plex Mono',monospace; font-size:0.7rem; color:{C_ACCENT};
             letter-spacing:0.15em; text-transform:uppercase; margin-bottom:0.8rem;
             border-bottom:1px solid {C_BORDER}; padding-bottom:0.5rem;">
     ⚙ CONTROL PANEL
 </div>
 """, unsafe_allow_html=True)
 
-uploaded_file = st.sidebar.file_uploader("UPLOAD DATASET (CSV)", type="csv",
-                                          help="Max 200MB · CSV format")
+uploaded_file = st.sidebar.file_uploader(
+    "UPLOAD DATASET (CSV)",
+    type="csv",
+    help="Upload a CSV dataset containing a binary target column (max 200MB).",
+)
 
-RESET_KEYS = [
+MODEL_STATE_KEYS = [
     "results", "best_model", "best_name", "best_scaler", "best_imputer",
     "best_ohe", "model_feature_cols", "cat_mappings",
     "X", "y", "X_train", "X_test", "y_train", "y_test", "features",
-    "train_cat_cols", "train_num_cols",
+    "train_cat_cols", "train_num_cols", "live_pred_result", "shap_result",
 ]
-if uploaded_file is not None:
-    current_name = uploaded_file.name
-    if st.session_state.get("_last_file") != current_name:
-        for k in RESET_KEYS:
-            st.session_state.pop(k, None)
-        st.session_state["_last_file"] = current_name
+ALL_RESET_KEYS = MODEL_STATE_KEYS + ["chat_history", "chat_pending"]
 
-# ──────────────────────────────────────────────────────────────────────────────
-# MAIN APP
-# ──────────────────────────────────────────────────────────────────────────────
 if uploaded_file is not None:
-    file_bytes = uploaded_file.read()
+    file_bytes = uploaded_file.getvalue()
+    file_signature = (uploaded_file.name, len(file_bytes))
+    if st.session_state.get("_last_file") != file_signature:
+        for k in ALL_RESET_KEYS:
+            st.session_state.pop(k, None)
+        st.session_state["_last_file"] = file_signature
+        st.session_state.pop("_last_target", None)
+
     df = load_data(file_bytes, uploaded_file.name)
     if df is None:
         st.stop()
 
     context, auto_target = detect_context_and_target(df)
-
-    strictly_binary = [c for c in df.columns if df[c].nunique() == 2]
+    strictly_binary = [c for c in df.columns if df[c].dropna().nunique() == 2]
     if not strictly_binary:
-        st.error("❌ No binary column found.")
+        st.error("No binary target column detected. Please upload a dataset with a two-class target column.")
         st.stop()
 
     default_idx = strictly_binary.index(auto_target) if auto_target in strictly_binary else 0
-
     st.sidebar.markdown(f"""
-    <div style="font-family:'IBM Plex Mono',monospace; font-size:0.68rem; margin:0.5rem 0;">
+    <div style="font-family:'IBM Plex Mono',monospace; font-size:0.7rem; margin:0.5rem 0;">
         <div style="color:{C_GREEN};">✔ {len(df):,} ROWS LOADED</div>
-        <div style="color:{C_TEXT_DIM}; margin-top:0.2rem;">CONTEXT: <span style="color:{C_ACCENT};">{context.upper()}</span></div>
+        <div style="color:{C_TEXT_DIM}; margin-top:0.2rem;">
+            CONTEXT: <span style="color:{C_ACCENT};">{context.upper()}</span>
+        </div>
     </div>
     """, unsafe_allow_html=True)
 
     target_col = st.sidebar.selectbox("TARGET COLUMN:", options=strictly_binary, index=default_idx)
+    if st.session_state.get("_last_target") != target_col:
+        for k in MODEL_STATE_KEYS:
+            st.session_state.pop(k, None)
+        st.session_state["_last_target"] = target_col
 
     # ── Top KPI Dashboard ──────────────────────────────────────────────────
     missing_pct = df.isnull().sum().sum() / (df.shape[0] * df.shape[1]) * 100
     vc = df[target_col].value_counts()
-    class_ratio = f"{vc.iloc[0]/len(df)*100:.0f}% / {vc.iloc[1]/len(df)*100:.0f}%" if len(vc) >= 2 else "N/A"
-    num_features = df.shape[1] - 1
+    class_ratio = f"{vc.iloc[0] / len(df) * 100:.0f}% / {vc.iloc[1] / len(df) * 100:.0f}%" if len(vc) >= 2 else "N/A"
+    is_skewed_target = (vc.max() / vc.min() > 3) if len(vc) >= 2 else False
 
-    kpi_color_rows = f"{kpi_card('TOTAL RECORDS', f'{len(df):,}', f'{df.shape[1]} columns', '')}"
-    kpi_color_rows += kpi_card("FEATURES", str(num_features), "after preprocessing", "kpi-green")
-    kpi_color_rows += kpi_card("MISSING VALUES", f"{df.isnull().sum().sum():,}", f"{missing_pct:.1f}% of cells", "kpi-amber" if missing_pct > 0 else "kpi-green")
-    kpi_color_rows += kpi_card("CLASS BALANCE", class_ratio, f"target: {target_col}", "kpi-amber" if (vc.max()/vc.min() > 3 if len(vc)>=2 else False) else "")
-
-    st.markdown(f'<div class="kpi-grid">{kpi_color_rows}</div>', unsafe_allow_html=True)
+    kpi_row_1 = (
+        kpi_card("TOTAL RECORDS", f"{len(df):,}", f"{df.shape[1]} columns", "")
+        + kpi_card("FEATURES", str(df.shape[1] - 1), "excluding target", "kpi-green")
+        + kpi_card("MISSING VALUES", f"{df.isnull().sum().sum():,}", f"{missing_pct:.1f}% of cells", "kpi-amber" if missing_pct > 0 else "kpi-green")
+        + kpi_card("CLASS BALANCE", class_ratio, f"target: {target_col}", "kpi-amber" if is_skewed_target else "")
+    )
+    st.markdown(f'<div class="kpi-grid">{kpi_row_1}</div>', unsafe_allow_html=True)
 
     if "results" in st.session_state:
         results   = st.session_state["results"]
-        best_name = st.session_state.get("best_name", max(results, key=lambda k: results[k]["auc"]))
-        best_auc  = results[best_name]["auc"]
-        best_f1   = results[best_name]["f1"]
-        best_acc  = results[best_name]["accuracy"]
-
-        model_kpis  = kpi_card("BEST MODEL", best_name.split()[0].upper(), best_name, "kpi-green")
-        model_kpis += kpi_card("AUC-ROC", f"{best_auc:.3f}", "primary metric", "kpi-green" if best_auc >= 0.85 else "kpi-amber")
-        model_kpis += kpi_card("F1 MACRO", f"{best_f1:.3f}", "macro averaged", "kpi-green" if best_f1 >= 0.80 else "kpi-amber")
-        model_kpis += kpi_card("ACCURACY", f"{best_acc:.3f}", "on test set", "")
-        st.markdown(f'<div class="kpi-grid">{model_kpis}</div>', unsafe_allow_html=True)
-
-    # ── PDF Download button in sidebar ────────────────────────────────────
-    if "results" in st.session_state:
-        pdf_bytes = generate_pdf_report(
-            df, st.session_state["results"],
-            st.session_state.get("best_name", ""),
-            target_col, context
+        best_name = st.session_state["best_name"]
+        best_auc, best_f1, best_acc = results[best_name]["auc"], results[best_name]["f1"], results[best_name]["accuracy"]
+        kpi_row_2 = (
+            kpi_card("BEST MODEL", best_name.split()[0].upper(), best_name, "kpi-green")
+            + kpi_card("AUC-ROC", f"{best_auc:.3f}", "primary metric", "kpi-green" if best_auc >= 0.85 else "kpi-amber")
+            + kpi_card("F1 MACRO", f"{best_f1:.3f}", "macro averaged", "kpi-green" if best_f1 >= 0.80 else "kpi-amber")
+            + kpi_card("ACCURACY", f"{best_acc:.3f}", "test split", "")
         )
-        if pdf_bytes:
-            st.sidebar.download_button(
-                "📄 EXPORT PDF REPORT", pdf_bytes,
-                "GCC_Risk_Report.pdf", "application/pdf",
-                use_container_width=True,
-            )
+        st.markdown(f'<div class="kpi-grid">{kpi_row_2}</div>', unsafe_allow_html=True)
 
-    # ── Excel Download ────────────────────────────────────────────────────
+    # ── Sidebar Report Exports ─────────────────────────────────────────────
+    if "results" in st.session_state:
+        pdf_bytes = generate_pdf_report(df, st.session_state["results"], st.session_state["best_name"], target_col, context)
+        if pdf_bytes:
+            st.sidebar.download_button("📄 EXPORT PDF REPORT", pdf_bytes, "GCC_Risk_Report.pdf", "application/pdf", use_container_width=True)
+
     st.sidebar.divider()
-    buffer = io.BytesIO()
-    with pd.ExcelWriter(buffer, engine="xlsxwriter") as writer:
-        df.head(10_000).to_excel(writer, sheet_name="Raw Data",  index=False)
-        df.describe().to_excel(writer,   sheet_name="Statistics")
+    excel_buffer = io.BytesIO()
+    with pd.ExcelWriter(excel_buffer, engine="xlsxwriter") as writer:
+        df.head(10_000).to_excel(writer, sheet_name="Raw Data", index=False)
+        df.describe().to_excel(writer, sheet_name="Statistics")
         if "results" in st.session_state:
             pd.DataFrame([
                 {"Model": n, "Accuracy": r["accuracy"], "F1": r["f1"], "AUC": r["auc"]}
                 for n, r in st.session_state["results"].items()
             ]).to_excel(writer, sheet_name="Model Results", index=False)
-    buffer.seek(0)
-    st.sidebar.download_button("📊 EXPORT EXCEL REPORT", buffer, "GCC_Risk_Report.xlsx", use_container_width=True)
+    excel_buffer.seek(0)
+    st.sidebar.download_button("📊 EXPORT EXCEL REPORT", excel_buffer, "GCC_Risk_Report.xlsx", use_container_width=True)
 
-    # ── TABS ──────────────────────────────────────────────────────────────
+    # ── Application Tabs ───────────────────────────────────────────────────
     tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
         "📊  DATA INSPECTOR", "⚠  RISK SCANNER", "🤖  MODEL ARENA",
-        "🔮  LIVE PREDICTOR", "🧠  SHAP EXPLAINER", "📘  GUIDE", "💬  CHAT WITH DATA"
+        "🔮  LIVE PREDICTOR", "🧠  SHAP EXPLAINER", "📘  GUIDE", "💬  CHAT WITH DATA",
     ])
 
     # ════════════════════════════════════════════════════════════════════════
@@ -1027,15 +1061,18 @@ if uploaded_file is not None:
     # ════════════════════════════════════════════════════════════════════════
     with tab1:
         section_header("◈", "DEEP DATA INSPECTOR")
-
         total_cells = df.shape[0] * df.shape[1]
         view_mode = st.radio("VIEW MODE:", ["FULL DATA", "MISSING ROWS ONLY"], horizontal=True)
 
         if total_cells > 200_000:
-            st.warning("Large dataset — cell styling disabled for performance.")
-            st.dataframe(df, use_container_width=True, height=380)
+            st.warning("Large dataset detected — cell highlighting disabled to maintain UI responsiveness.")
+            view_df = df if view_mode == "FULL DATA" else df[df.isnull().any(axis=1)]
+            if view_df.empty:
+                st.success("✔ NO MISSING VALUES DETECTED")
+            else:
+                st.dataframe(view_df, use_container_width=True, height=380)
         elif view_mode == "FULL DATA":
-            st.dataframe(df.style.highlight_null(color="#ff336622"), use_container_width=True, height=380)
+            st.dataframe(df.style.highlight_null(color="#ff336633"), use_container_width=True, height=380)
         else:
             missing = df[df.isnull().any(axis=1)]
             if not missing.empty:
@@ -1050,51 +1087,50 @@ if uploaded_file is not None:
         with c2:
             section_header("◈", "COLUMN DISTRIBUTION")
             col_viz = st.selectbox("SELECT COLUMN:", df.columns[:30], key="dist_col")
-            is_num  = df[col_viz].dtype in ["int64", "float64"]
-            data_s  = df[col_viz].sample(5000) if len(df) > 5000 else df[col_viz]
+            is_num  = pd.api.types.is_numeric_dtype(df[col_viz])
+            data_s  = df[col_viz].sample(5000, random_state=42) if len(df) > 5000 else df[col_viz]
             try:
-                st.pyplot(plot_distribution_premium(data_s, col_viz, is_num))
-            except Exception:
-                st.error("Cannot plot this column.")
+                render_fig(plot_distribution(data_s, col_viz, is_num))
+            except Exception as exc:
+                st.error(f"Unable to plot '{col_viz}': {exc}")
 
         section_header("◈", "TARGET CLASS DISTRIBUTION")
-        vc = df[target_col].value_counts()
         fig_tgt, ax_tgt = terminal_fig((7, 2.5))
-        bar_cols = [C_GREEN, C_RED][:len(vc)]
+        bar_cols = [C_GREEN, C_RED][: len(vc)]
         bars = ax_tgt.bar(vc.index.astype(str), vc.values, color=bar_cols, edgecolor="none", width=0.4)
         for bar, val, col in zip(bars, vc.values, bar_cols):
-            ax_tgt.fill_between(
-                [bar.get_x(), bar.get_x() + bar.get_width()],
-                [0, 0], [val*0.85, val*0.85], alpha=0.2, color=col
+            ax_tgt.fill_between([bar.get_x(), bar.get_x() + bar.get_width()], [0, 0], [val * 0.85, val * 0.85], alpha=0.2, color=col)
+            ax_tgt.text(
+                bar.get_x() + bar.get_width() / 2, val + vc.max() * 0.02,
+                f"{val:,}\n({val / len(df) * 100:.1f}%)", ha="center", color=col, fontsize=8, fontfamily="monospace",
             )
-            ax_tgt.text(bar.get_x() + bar.get_width()/2, val + vc.max()*0.02,
-                        f"{val:,}\n({val/len(df)*100:.1f}%)",
-                        ha="center", color=col, fontsize=8, fontfamily="monospace")
-        ax_tgt.set_xlabel("CLASS", color=C_TEXT_DIM, fontsize=7)
-        ax_tgt.set_ylabel("COUNT", color=C_TEXT_DIM, fontsize=7)
-        ax_tgt.set_title(f"TARGET: {target_col.upper()}", color=C_ACCENT, fontsize=8,
-                         fontfamily="monospace", fontweight="bold")
+        ax_tgt.set_xlabel("CLASS", color=C_TEXT_DIM, fontsize=7.5)
+        ax_tgt.set_ylabel("COUNT", color=C_TEXT_DIM, fontsize=7.5)
+        ax_tgt.set_title(f"TARGET: {target_col.upper()}", color=C_ACCENT, fontsize=8, fontfamily="monospace", fontweight="bold")
         plt.tight_layout(pad=1.0)
-        st.pyplot(fig_tgt)
+        render_fig(fig_tgt)
 
     # ════════════════════════════════════════════════════════════════════════
     # TAB 2 — RISK SCANNER
     # ════════════════════════════════════════════════════════════════════════
     with tab2:
         section_header("◈", "AUTOMATED RISK SCANNER — IQR OUTLIER DETECTION")
-        st.markdown(f'<div style="font-family:\'IBM Plex Mono\',monospace; font-size:0.68rem; color:{C_TEXT_DIM}; margin-bottom:0.8rem;">METHOD: Interquartile Range (Q1 − 1.5×IQR, Q3 + 1.5×IQR) · Robust to skewed financial distributions</div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div style="font-family:\'IBM Plex Mono\',monospace; font-size:0.7rem; color:{C_TEXT_DIM}; margin-bottom:0.8rem;">'
+            f"METHOD: Interquartile Range (Q1 - 1.5xIQR, Q3 + 1.5xIQR) · Neon red markers indicate detected outliers"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
 
         num_scan = [c for c in df.select_dtypes(include="number").columns if c != target_col][:15]
         total_outliers = 0
-        risk_summary   = []
+        risk_summary = []
 
         for col in num_scan:
-            q1  = df[col].quantile(0.25)
-            q3  = df[col].quantile(0.75)
+            q1, q3 = df[col].quantile(0.25), df[col].quantile(0.75)
             iqr = q3 - q1
-            lo, hi = q1 - 1.5*iqr, q3 + 1.5*iqr
-            out   = df[(df[col] < lo) | (df[col] > hi)]
-            count = len(out)
+            lo, hi = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+            count = int(((df[col] < lo) | (df[col] > hi)).sum())
             pct   = count / len(df) * 100
             total_outliers += count
             risk_summary.append({"Feature": col.upper(), "Outliers": count, "Pct": pct, "Lo": lo, "Hi": hi})
@@ -1105,57 +1141,76 @@ if uploaded_file is not None:
                 cc1, cc2 = st.columns([1, 2])
                 with cc1:
                     if count:
-                        st.markdown(f'<div style="font-family:\'IBM Plex Mono\',monospace; font-size:0.72rem; color:{C_RED}; font-weight:700;">RISK DETECTED</div>', unsafe_allow_html=True)
+                        st.markdown(f'<div style="font-family:\'IBM Plex Mono\',monospace; font-size:0.74rem; color:{C_RED}; font-weight:700;">RISK DETECTED</div>', unsafe_allow_html=True)
                         st.metric("OUTLIERS", f"{count:,}", delta=f"+{pct:.1f}% of rows", delta_color="inverse")
-                        st.markdown(f'<div style="font-family:\'IBM Plex Mono\',monospace; font-size:0.65rem; color:{C_TEXT_DIM};">BOUNDS: [{lo:.2f}, {hi:.2f}]</div>', unsafe_allow_html=True)
+                        st.markdown(f'<div style="font-family:\'IBM Plex Mono\',monospace; font-size:0.68rem; color:{C_TEXT_DIM}; margin-top:0.3rem;">BOUNDS: [{lo:.2f}, {hi:.2f}]</div>', unsafe_allow_html=True)
                     else:
-                        st.markdown(f'<div style="font-family:\'IBM Plex Mono\',monospace; font-size:0.72rem; color:{C_GREEN}; font-weight:700;">STABLE</div>', unsafe_allow_html=True)
+                        st.markdown(f'<div style="font-family:\'IBM Plex Mono\',monospace; font-size:0.74rem; color:{C_GREEN}; font-weight:700;">STABLE</div>', unsafe_allow_html=True)
                         st.metric("OUTLIERS", 0)
                 with cc2:
-                    fig_b, ax_b = terminal_fig((6, 1.8))
-                    plot_d = df[col].sample(5000) if len(df) > 5000 else df[col]
-                    bp = ax_b.boxplot(plot_d.dropna(), vert=False, patch_artist=True,
-                                      flierprops=dict(marker=".", color=C_RED, alpha=0.5, markersize=3),
-                                      medianprops=dict(color=C_ACCENT, lw=2),
-                                      boxprops=dict(facecolor=C_RED+"33" if count else C_GREEN+"22",
-                                        edgecolor=C_RED if count else C_GREEN),
-                                      whiskerprops=dict(color=C_TEXT_DIM),
-                                      capprops=dict(color=C_TEXT_DIM))
+                    fig_b, ax_b = terminal_fig((6, 1.9))
+                    plot_d = df[col].sample(5000, random_state=42) if len(df) > 5000 else df[col]
+                    ax_b.boxplot(
+                        plot_d.dropna(),
+                        vert=False,
+                        patch_artist=True,
+                        flierprops=dict(
+                            marker="o",
+                            markerfacecolor=C_RED,
+                            markeredgecolor="#ff99b3",
+                            markersize=4.5,
+                            alpha=0.9,
+                            linestyle="none",
+                        ),
+                        medianprops=dict(color=C_ACCENT, lw=2.2),
+                        boxprops=dict(
+                            facecolor=C_RED + "44" if count else C_GREEN + "33",
+                            edgecolor=C_RED if count else C_GREEN,
+                            linewidth=1.5,
+                        ),
+                        whiskerprops=dict(color=C_TEXT_DIM, linewidth=1.3),
+                        capprops=dict(color=C_TEXT_DIM, linewidth=1.3),
+                    )
                     plt.tight_layout(pad=0.5)
-                    st.pyplot(fig_b)
+                    render_fig(fig_b)
 
-        # Risk summary table
         section_header("◈", f"SCAN SUMMARY — {total_outliers:,} TOTAL OUTLIER RECORDS")
-        rdf = pd.DataFrame(risk_summary)
-        rdf["STATUS"] = rdf["Outliers"].apply(lambda x: "⚠ RISK" if x > 0 else "✔ STABLE")
-        st.dataframe(
-            rdf.rename(columns={"Feature": "FEATURE", "Outliers": "OUTLIERS",
-                                  "Pct": "PCT %", "Lo": "IQR LOW", "Hi": "IQR HIGH"})
-            .style.format({"PCT %": "{:.2f}", "IQR LOW": "{:.2f}", "IQR HIGH": "{:.2f}"}),
-            use_container_width=True, hide_index=True,
-        )
+        if risk_summary:
+            rdf = pd.DataFrame(risk_summary)
+            rdf["STATUS"] = rdf["Outliers"].apply(lambda x: "⚠ RISK" if x > 0 else "✔ STABLE")
+            st.dataframe(
+                rdf.rename(columns={"Feature": "FEATURE", "Outliers": "OUTLIERS", "Pct": "PCT %", "Lo": "IQR LOW", "Hi": "IQR HIGH"})
+                .style.format({"PCT %": "{:.2f}", "IQR LOW": "{:.2f}", "IQR HIGH": "{:.2f}"}),
+                use_container_width=True, hide_index=True,
+            )
+        else:
+            st.info("No numeric feature columns available for IQR outlier scanning.")
 
     # ════════════════════════════════════════════════════════════════════════
-    # TAB 3 — ML MODEL ARENA
+    # TAB 3 — MODEL ARENA
     # ════════════════════════════════════════════════════════════════════════
     with tab3:
         section_header("◈", "ML MODEL ARENA — ZERO-LEAKAGE TRAINING PIPELINE")
 
         if st.button("🚀  INITIATE TRAINING SEQUENCE", type="primary", use_container_width=True):
-            prog = st.progress(0, "Initialising…")
-            with st.spinner("Preprocessing data…"):
+            prog = st.progress(0, "Initializing pipeline...")
+            with st.spinner("Preprocessing dataset..."):
                 try:
                     X_raw, y, cat_mappings = preprocess_data(df, target_col)
-                    prog.progress(10, "Preprocessing ✓")
-                except Exception as e:
-                    st.error(f"Preprocessing error: {e}"); st.stop()
+                    if X_raw.shape[1] == 0:
+                        raise ValueError("No valid feature columns remain after preprocessing.")
+                    prog.progress(10, "Preprocessing complete")
+                except Exception as exc:
+                    st.error(f"Preprocessing error: {exc}")
+                    st.stop()
 
             try:
                 X_train_raw, X_test_raw, y_train, y_test = train_test_split(
                     X_raw, y, test_size=0.2, random_state=42, stratify=y
                 )
-            except Exception as e:
-                st.error(f"Split failed: {e}"); st.stop()
+            except Exception as exc:
+                st.error(f"Train/test split failed: {exc}")
+                st.stop()
 
             cc = y_train.value_counts()
             is_imbalanced = len(cc) >= 2 and (cc.max() / cc.min()) > 5
@@ -1164,38 +1219,38 @@ if uploaded_file is not None:
                 results, ohe, imputer, scaler, feat_cols = train_all_models(
                     X_train_raw, X_test_raw, y_train, y_test, prog
                 )
-            except ValueError as e:
-                st.error(str(e)); st.stop()
-            except Exception as e:
-                st.error(f"Training error: {e}"); st.stop()
+            except Exception as exc:
+                st.error(f"Training error: {exc}")
+                st.stop()
 
+            best_name = max(results, key=lambda k: results[k]["auc"])
+            st.session_state.pop("live_pred_result", None)
+            st.session_state.pop("shap_result", None)
             st.session_state.update({
-                "results": results, "X": X_raw, "y": y,
-                "X_train": X_train_raw, "X_test": X_test_raw,
-                "y_train": y_train, "y_test": y_test,
-                "features": feat_cols, "cat_mappings": cat_mappings,
-                "model_feature_cols": feat_cols,
+                "results": results, "best_model": results[best_name]["model"], "best_name": best_name,
+                "X": X_raw, "y": y, "X_train": X_train_raw, "X_test": X_test_raw,
+                "y_train": y_train, "y_test": y_test, "features": feat_cols,
+                "cat_mappings": cat_mappings, "model_feature_cols": feat_cols,
                 "best_ohe": ohe, "best_imputer": imputer, "best_scaler": scaler,
                 "train_cat_cols": X_train_raw.select_dtypes(include="object").columns.tolist(),
                 "train_num_cols": X_train_raw.select_dtypes(include="number").columns.tolist(),
             })
 
             if is_imbalanced:
-                ratio = cc.max() / cc.min()
-                st.warning(f"⚠ Imbalanced dataset (ratio ≈ {ratio:.0f}:1). Auto-handled via class_weight & scale_pos_weight. Evaluate using F1 & AUC, not Accuracy.")
+                st.warning(
+                    f"Imbalanced target detected (ratio ~ {cc.max() / cc.min():.0f}:1). "
+                    "Class weighting enabled; prioritize AUC-ROC and Macro F1 over Accuracy."
+                )
             prog.empty()
             st.success("✔ ALL 3 MODELS TRAINED SUCCESSFULLY")
             st.rerun()
 
         if "results" in st.session_state:
-            results   = st.session_state["results"]
-            y_test    = st.session_state["y_test"]
-            features  = st.session_state["features"]
-            best_name = max(results, key=lambda k: results[k]["auc"])
-            st.session_state["best_model"] = results[best_name]["model"]
-            st.session_state["best_name"]  = best_name
+            results, y_test, features, best_name = (
+                st.session_state["results"], st.session_state["y_test"],
+                st.session_state["features"], st.session_state["best_name"],
+            )
 
-            # ── Leaderboard ──
             section_header("◈", f"MODEL LEADERBOARD — WINNER: {best_name.upper()}")
             for rank, (name, r) in enumerate(sorted(results.items(), key=lambda x: x[1]["auc"], reverse=True), 1):
                 winner_class = "winner" if name == best_name else ""
@@ -1204,7 +1259,7 @@ if uploaded_file is not None:
                 <div class="leaderboard-row {winner_class}">
                     <span class="lb-rank">{trophy}</span>
                     <span class="lb-name">{name.upper()}</span>
-                    <span style="color:{C_TEXT_DIM}; font-size:0.68rem; flex:1;">
+                    <span style="color:{C_TEXT_DIM}; font-size:0.7rem; flex:1;">
                         ACC {r['accuracy']:.3f} &nbsp;·&nbsp; F1 {r['f1']:.3f} &nbsp;·&nbsp;
                         CV {r['cv_auc_mean']:.3f}±{r['cv_auc_std']:.3f}
                     </span>
@@ -1214,156 +1269,158 @@ if uploaded_file is not None:
                 """, unsafe_allow_html=True)
 
             st.markdown("<br>", unsafe_allow_html=True)
-
-            # ── Charts ──
             c1, c2 = st.columns([1.1, 0.9])
             with c1:
                 section_header("◈", "ROC CURVE COMPARISON")
-                st.pyplot(plot_roc_premium(results, y_test))
+                render_fig(plot_roc_comparison(results, y_test))
             with c2:
                 section_header("◈", f"CONFUSION MATRIX — {best_name.upper()}")
-                st.pyplot(plot_confusion_premium(y_test, results[best_name]["y_pred"],
-                                                  f"BEST MODEL: {best_name.upper()}"))
+                render_fig(plot_confusion_matrix_chart(y_test, results[best_name]["y_pred"], f"BEST MODEL: {best_name.upper()}"))
 
             section_header("◈", "FEATURE IMPORTANCE")
-            fi_fig = plot_feature_importance_premium(results[best_name]["model"], features, best_name)
-            if fi_fig:
-                st.pyplot(fi_fig)
+            fi_fig = plot_feature_importance(results[best_name]["model"], features, best_name)
+            if fi_fig is not None:
+                render_fig(fi_fig)
 
             with st.expander("📋  FULL CLASSIFICATION REPORT"):
                 report = classification_report(y_test, results[best_name]["y_pred"], output_dict=True)
-                st.dataframe(pd.DataFrame(report).T.style.format("{:.3f}", na_rep="—"),
-                             use_container_width=True)
+                st.dataframe(pd.DataFrame(report).T.style.format("{:.3f}", na_rep="—"), use_container_width=True)
         else:
-            st.info("👆  Click INITIATE TRAINING SEQUENCE to begin.")
+            st.info("Click INITIATE TRAINING SEQUENCE to train and benchmark all three models.")
 
     # ════════════════════════════════════════════════════════════════════════
-    # TAB 4 — LIVE PREDICTOR
+    # TAB 4 — LIVE PREDICTOR (PERSISTED IN SESSION STATE)
     # ════════════════════════════════════════════════════════════════════════
     with tab4:
         section_header("◈", "LIVE RISK PREDICTOR — REAL-TIME INFERENCE ENGINE")
 
         if "best_model" not in st.session_state:
-            st.warning("⚠ Train models first in the MODEL ARENA tab.")
+            st.warning("Train models first in the MODEL ARENA tab.")
         else:
-            model        = st.session_state["best_model"]
-            scaler       = st.session_state["best_scaler"]
-            imp_live     = st.session_state["best_imputer"]
-            ohe_live     = st.session_state["best_ohe"]
-            X_raw        = st.session_state["X"]
-            cat_mappings = st.session_state.get("cat_mappings", {})
-            feat_cols    = st.session_state["model_feature_cols"]
-            best_name    = st.session_state["best_name"]
+            model         = st.session_state["best_model"]
+            scaler        = st.session_state["best_scaler"]
+            imp_live      = st.session_state["best_imputer"]
+            ohe_live      = st.session_state["best_ohe"]
+            X_raw         = st.session_state["X"]
+            cat_mappings  = st.session_state.get("cat_mappings", {})
+            feat_cols     = st.session_state["model_feature_cols"]
+            best_name     = st.session_state["best_name"]
+            num_live_cols = st.session_state.get("train_num_cols", [])
+            cat_live_cols = st.session_state.get("train_cat_cols", [])
 
-            ohe_generated = (
-                set(ohe_live.get_feature_names_out(list(cat_mappings.keys())).tolist())
-                if cat_mappings else set()
+            st.markdown(
+                f'<div style="font-family:\'IBM Plex Mono\',monospace; font-size:0.72rem; color:{C_TEXT_DIM}; margin-bottom:0.8rem;">'
+                f'ACTIVE MODEL: <span style="color:{C_ACCENT}; font-weight:700;">{best_name.upper()}</span>'
+                f" &nbsp;·&nbsp; Configure feature inputs below and click EXECUTE PREDICTION"
+                f"</div>",
+                unsafe_allow_html=True,
             )
-            numeric_feats = [c for c in feat_cols if c not in ohe_generated]
-
-            st.markdown(f'<div style="font-family:\'IBM Plex Mono\',monospace; font-size:0.7rem; color:{C_TEXT_DIM}; margin-bottom:0.8rem;">ACTIVE MODEL: <span style="color:{C_ACCENT}; font-weight:700;">{best_name.upper()}</span> &nbsp;·&nbsp; Enter values below and click PREDICT</div>', unsafe_allow_html=True)
 
             raw_input: dict = {}
             ui_cols = st.columns(3)
             idx = 0
 
-            for orig_col, categories in cat_mappings.items():
+            for orig_col in cat_live_cols:
                 with ui_cols[idx % 3]:
                     raw_input[orig_col] = st.selectbox(
                         orig_col.replace("_", " ").upper(),
-                        options=categories, key=f"raw_{orig_col}",
+                        options=cat_mappings.get(orig_col, ["MISSING"]),
+                        key=f"raw_{orig_col}",
                     )
                 idx += 1
 
-            for feat in numeric_feats:
+            for feat in num_live_cols:
                 if feat not in X_raw.columns:
                     continue
                 with ui_cols[idx % 3]:
-                    min_v = float(X_raw[feat].min())
-                    max_v = float(X_raw[feat].max())
-                    med_v = float(X_raw[feat].median())
+                    series = X_raw[feat].dropna()
+                    min_v = float(series.min()) if not series.empty else 0.0
+                    max_v = float(series.max()) if not series.empty else 1.0
+                    med_v = float(series.median()) if not series.empty else 0.0
                     label = feat.replace("_", " ").upper()
-                    if X_raw[feat].nunique() <= 10 and X_raw[feat].dtype in ["int64", "int32"]:
-                        raw_input[feat] = st.selectbox(label, sorted(X_raw[feat].unique()), key=f"num_{feat}")
+
+                    if min_v == max_v:
+                        raw_input[feat] = st.number_input(label, value=med_v, key=f"num_{feat}")
+                    elif series.nunique() <= 10 and pd.api.types.is_integer_dtype(X_raw[feat]):
+                        raw_input[feat] = st.selectbox(label, sorted(series.unique().tolist()), key=f"num_{feat}")
                     else:
                         raw_input[feat] = st.slider(label, min_value=min_v, max_value=max_v, value=med_v, key=f"num_{feat}")
                 idx += 1
 
             if st.button("⚡  EXECUTE PREDICTION", type="primary", use_container_width=True):
-
-                num_row = {f: raw_input[f] for f in numeric_feats if f in raw_input}
-                num_df  = pd.DataFrame([num_row])
-
-                if cat_mappings:
-                    cat_df  = pd.DataFrame({col: [raw_input[col]] for col in cat_mappings})
-                    ohe_arr = ohe_live.transform(cat_df)
-                    ohe_df  = pd.DataFrame(ohe_arr, columns=ohe_live.get_feature_names_out(list(cat_mappings.keys())).tolist())
-                else:
-                    ohe_df = pd.DataFrame()
-
-                combined = pd.concat([num_df.reset_index(drop=True), ohe_df.reset_index(drop=True)], axis=1)
+                raw_row_df = pd.DataFrame([raw_input])
+                combined = make_processed(raw_row_df, ohe_live, imp_live, cat_live_cols, num_live_cols)
                 for col in feat_cols:
                     if col not in combined.columns:
-                        combined[col] = 0
+                        combined[col] = 0.0
                 combined = combined[feat_cols]
 
-                num_live_cols = [c for c in st.session_state.get("train_num_cols", []) if c in combined.columns]
-                if num_live_cols:
-                    combined[num_live_cols] = imp_live.transform(combined[num_live_cols])
+                model_input = (
+                    scale_numeric_columns(combined, scaler, num_live_cols)
+                    if best_name == "Logistic Regression"
+                    else combined
+                )
+                pred = int(model.predict(model_input)[0])
+                pred_prob = model.predict_proba(model_input)[0]
 
-                if scaler and best_name == "Logistic Regression":
-                    combined_sc = combined.copy()
-                    if num_live_cols:
-                        combined_sc[num_live_cols] = scaler.transform(combined[num_live_cols])
-                    pred      = model.predict(combined_sc)[0]
-                    pred_prob = model.predict_proba(combined_sc)[0]
-                else:
-                    pred      = model.predict(combined)[0]
-                    pred_prob = model.predict_proba(combined)[0]
+                st.session_state["live_pred_result"] = {
+                    "pred": pred,
+                    "pred_prob": pred_prob,
+                    "confidence": float(np.max(pred_prob)) * 100,
+                    "risk_prob": float(pred_prob[1]) if len(pred_prob) > 1 else float(pred_prob[0]),
+                    "model_input": model_input,
+                }
 
-                confidence = max(pred_prob) * 100
-                risk_prob  = float(pred_prob[1]) if len(pred_prob) > 1 else float(pred_prob[0])
-
-                # Result display
-                if pred == 1:
+            if "live_pred_result" in st.session_state:
+                lp = st.session_state["live_pred_result"]
+                if lp["pred"] == 1:
                     st.markdown(f"""
                     <div class="pred-terminal pred-danger">
-                        🚨 &nbsp; HIGH RISK DETECTED &nbsp; · &nbsp; {confidence:.1f}% CONFIDENCE
-                        <div class="conf-bar" style="width:{confidence}%;"></div>
+                        🚨 &nbsp; HIGH RISK DETECTED &nbsp; · &nbsp; {lp['confidence']:.1f}% CONFIDENCE
+                        <div class="conf-bar" style="width:{lp['confidence']}%;"></div>
                     </div>""", unsafe_allow_html=True)
                     st.error("ACTION REQUIRED: High-risk profile identified. Immediate review recommended.")
                 else:
                     st.markdown(f"""
                     <div class="pred-terminal pred-safe">
-                        ✔ &nbsp; LOW RISK — WITHIN SAFE PARAMETERS &nbsp; · &nbsp; {confidence:.1f}% CONFIDENCE
-                        <div class="conf-bar" style="width:{confidence}%;"></div>
+                        ✔ &nbsp; LOW RISK — WITHIN SAFE PARAMETERS &nbsp; · &nbsp; {lp['confidence']:.1f}% CONFIDENCE
+                        <div class="conf-bar" style="width:{lp['confidence']}%;"></div>
                     </div>""", unsafe_allow_html=True)
-                    st.success("ALL CLEAR: Record within acceptable risk parameters.")
+                    st.success("ALL CLEAR: Profile falls within acceptable risk thresholds.")
 
-                # Gauge + Bars
                 g1, g2 = st.columns([1, 1.2])
                 with g1:
                     section_header("◈", "RISK GAUGE")
                     st.markdown('<div class="gauge-wrap">', unsafe_allow_html=True)
-                    st.pyplot(plot_risk_gauge(risk_prob))
-                    st.markdown('</div>', unsafe_allow_html=True)
+                    render_fig(plot_risk_gauge(lp["risk_prob"]))
+                    st.markdown("</div>", unsafe_allow_html=True)
                 with g2:
                     section_header("◈", "CLASS PROBABILITY")
-                    st.pyplot(plot_prob_bars(pred_prob))
+                    render_fig(plot_prob_bars(lp["pred_prob"]))
 
                 with st.expander("🔍  ENCODED INPUT SENT TO MODEL"):
-                    st.dataframe(combined, use_container_width=True)
-                    st.markdown(f'<div style="font-family:\'IBM Plex Mono\',monospace; font-size:0.65rem; color:{C_TEXT_DIM};">Human-readable input encoded to numeric dummies — mirrors training pipeline exactly. No data leakage.</div>', unsafe_allow_html=True)
+                    st.dataframe(lp["model_input"], use_container_width=True)
+                    st.markdown(
+                        f'<div style="font-family:\'IBM Plex Mono\',monospace; font-size:0.68rem; color:{C_TEXT_DIM};">'
+                        f"Transformed using the fitted training-time imputer, encoder, and numeric scaler."
+                        f"</div>",
+                        unsafe_allow_html=True,
+                    )
 
     # ════════════════════════════════════════════════════════════════════════
-    # TAB 5 — SHAP EXPLAINER
+    # TAB 5 — SHAP EXPLAINER (PERSISTED IN SESSION STATE)
     # ════════════════════════════════════════════════════════════════════════
     with tab5:
         section_header("◈", "SHAP EXPLAINABILITY ENGINE")
-        st.markdown(f'<div style="font-family:\'IBM Plex Mono\',monospace; font-size:0.68rem; color:{C_TEXT_DIM}; margin-bottom:0.8rem;">SHapley Additive exPlanations — feature-level attribution for every prediction</div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div style="font-family:\'IBM Plex Mono\',monospace; font-size:0.7rem; color:{C_TEXT_DIM}; margin-bottom:0.8rem;">'
+            f"SHapley Additive exPlanations — global and local feature attribution"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
 
         if "best_model" not in st.session_state:
-            st.warning("⚠ Train models first.")
+            st.warning("Train models first in the MODEL ARENA tab.")
         else:
             model     = st.session_state["best_model"]
             X_test_r  = st.session_state["X_test"]
@@ -1375,10 +1432,17 @@ if uploaded_file is not None:
             cat_s     = st.session_state.get("train_cat_cols", [])
             num_s     = st.session_state.get("train_num_cols", [])
 
-            n_samples = st.slider("SAMPLE SIZE FOR SHAP:", 50, min(500, len(X_test_r)), 100)
+            max_samples = min(500, len(X_test_r))
+            min_samples = min(50, max_samples)
+            default_samples = min(100, max_samples)
+            n_samples = (
+                st.slider("SAMPLE SIZE FOR SHAP:", min_samples, max_samples, default_samples)
+                if max_samples > min_samples
+                else max_samples
+            )
 
             if st.button("⚡  COMPUTE SHAP VALUES", type="primary", use_container_width=True):
-                with st.spinner("Computing SHAP values…"):
+                with st.spinner("Computing SHAP values..."):
                     try:
                         X_proc_test  = make_processed(X_test_r.iloc[:n_samples], ohe_s, imp_s, cat_s, num_s)
                         X_proc_train = make_processed(X_train_r, ohe_s, imp_s, cat_s, num_s)
@@ -1386,69 +1450,85 @@ if uploaded_file is not None:
                         if best_name in ("Random Forest", "XGBoost"):
                             explainer = shap.TreeExplainer(model)
                             shap_vals = explainer.shap_values(X_proc_test)
-                            sv = shap_vals[1] if isinstance(shap_vals, list) else shap_vals
+                            if isinstance(shap_vals, list):
+                                sv = shap_vals[1]
+                            elif isinstance(shap_vals, np.ndarray) and shap_vals.ndim == 3:
+                                sv = shap_vals[:, :, 1]
+                            else:
+                                sv = shap_vals
+
+                            exp_val = explainer.expected_value
                             base_val = (
-                                explainer.expected_value[1]
-                                if isinstance(explainer.expected_value, (list, np.ndarray))
-                                else float(explainer.expected_value)
+                                float(np.ravel(exp_val)[1])
+                                if isinstance(exp_val, (list, np.ndarray)) and len(np.ravel(exp_val)) > 1
+                                else float(np.ravel(exp_val)[0])
                             )
+                            shap_display_df = X_proc_test
                         else:
-                            X_sc_test  = sc_s.transform(X_proc_test)
-                            X_sc_train = sc_s.transform(X_proc_train)
+                            X_sc_test  = scale_numeric_columns(X_proc_test, sc_s, num_s)
+                            X_sc_train = scale_numeric_columns(X_proc_train, sc_s, num_s)
                             explainer  = shap.LinearExplainer(model, X_sc_train)
-                            shap_vals  = explainer.shap_values(X_sc_test)
-                            sv         = shap_vals
-                            base_val   = float(explainer.expected_value)
+                            sv         = explainer.shap_values(X_sc_test)
+                            base_val   = float(np.ravel(explainer.expected_value)[0])
+                            shap_display_df = X_sc_test
 
-                        section_header("◈", "FEATURE IMPACT — ALL SAMPLES")
-                        plt.figure(figsize=(8, 5))
-                        shap.summary_plot(sv, X_proc_test, plot_type="bar", show=False)
-                        fig_sum = plt.gcf()
-                        fig_sum.patch.set_facecolor(C_BG)
-                        plt.tight_layout()
-                        st.pyplot(fig_sum)
-                        plt.close(fig_sum)
+                        st.session_state["shap_result"] = {
+                            "sv": sv,
+                            "base_val": base_val,
+                            "display_df": shap_display_df,
+                            "best_name": best_name,
+                        }
+                    except Exception as exc:
+                        st.error(f"SHAP computation error: {exc}")
 
-                        if best_name in ("Random Forest", "XGBoost"):
-                            section_header("◈", "BEESWARM — DIRECTION OF IMPACT")
-                            plt.figure(figsize=(8, 5))
-                            shap.summary_plot(sv, X_proc_test, show=False)
-                            fig_bw = plt.gcf()
-                            fig_bw.patch.set_facecolor(C_BG)
-                            plt.tight_layout()
-                            st.pyplot(fig_bw)
-                            plt.close(fig_bw)
+            if "shap_result" in st.session_state:
+                sr = st.session_state["shap_result"]
+                sv, base_val, shap_display_df, shap_model_name = (
+                    sr["sv"], sr["base_val"], sr["display_df"], sr["best_name"],
+                )
 
-                        section_header("◈", "WATERFALL — SINGLE PREDICTION BREAKDOWN (ROW 0)")
-                        try:
-                            data_row = (
-                                X_proc_test.iloc[0].values
-                                if best_name in ("Random Forest", "XGBoost")
-                                else sc_s.transform(X_proc_test)[0]
-                            )
-                            exp = shap.Explanation(
-                                values=sv[0], base_values=base_val,
-                                data=data_row, feature_names=X_proc_test.columns.tolist(),
-                            )
-                            plt.figure(figsize=(8, 4))
-                            shap.plots.waterfall(exp, show=False)
-                            fig_wf = plt.gcf()
-                            fig_wf.patch.set_facecolor(C_BG)
-                            plt.tight_layout()
-                            st.pyplot(fig_wf)
-                            plt.close(fig_wf)
-                        except Exception as e:
-                            st.warning(f"Waterfall skipped: {e}")
+                section_header("◈", "GLOBAL FEATURE IMPACT")
+                plt.figure(figsize=(8, 5))
+                shap.summary_plot(sv, shap_display_df, plot_type="bar", show=False)
+                fig_sum = style_shap_fig(plt.gcf())
+                plt.tight_layout()
+                render_fig(fig_sum)
 
-                        st.success("✔ SHAP ANALYSIS COMPLETE")
-                        st.markdown(f'<div style="font-family:\'IBM Plex Mono\',monospace; font-size:0.7rem; color:{C_TEXT_DIM}; margin-top:0.5rem;"> 🔴 Red → pushes toward HIGH RISK &nbsp;·&nbsp; 🔵 Blue → pushes toward LOW RISK &nbsp;·&nbsp; Longer bar = stronger influence</div>', unsafe_allow_html=True)
+                if shap_model_name in ("Random Forest", "XGBoost"):
+                    section_header("◈", "BEESWARM — DIRECTION OF IMPACT")
+                    plt.figure(figsize=(8, 5))
+                    shap.summary_plot(sv, shap_display_df, show=False)
+                    fig_bw = style_shap_fig(plt.gcf())
+                    plt.tight_layout()
+                    render_fig(fig_bw)
 
-                    except Exception as e:
-                        st.error(f"SHAP error: {e}")
-                        st.info("Try fewer samples or switch to Random Forest / XGBoost.")
+                section_header("◈", "WATERFALL — SINGLE PREDICTION BREAKDOWN (ROW 0)")
+                try:
+                    exp = shap.Explanation(
+                        values=sv[0],
+                        base_values=base_val,
+                        data=shap_display_df.iloc[0].values,
+                        feature_names=shap_display_df.columns.tolist(),
+                    )
+                    plt.figure(figsize=(8, 4.5))
+                    shap.plots.waterfall(exp, show=False)
+                    fig_wf = style_shap_fig(plt.gcf())
+                    plt.tight_layout()
+                    render_fig(fig_wf)
+                except Exception as exc:
+                    st.warning(f"Waterfall plot skipped: {exc}")
+
+                st.success("✔ SHAP ANALYSIS COMPLETE")
+                st.markdown(
+                    f'<div style="font-family:\'IBM Plex Mono\',monospace; font-size:0.72rem; color:{C_TEXT_DIM}; margin-top:0.5rem;">'
+                    f'<span style="color:{C_RED};">●</span> Red pushes prediction toward HIGH RISK &nbsp;·&nbsp; '
+                    f'<span style="color:{C_ACCENT};">●</span> Blue pushes toward LOW RISK'
+                    f"</div>",
+                    unsafe_allow_html=True,
+                )
 
     # ════════════════════════════════════════════════════════════════════════
-    # TAB 6 — GUIDE
+    # TAB 6 — GUIDE & ARCHITECTURE
     # ════════════════════════════════════════════════════════════════════════
     with tab6:
         section_header("◈", "SYSTEM GUIDE & DOCUMENTATION")
@@ -1457,7 +1537,7 @@ if uploaded_file is not None:
             "Credit Card Fraud": "FRAUD DETECTION ENGINE — Identifies abnormal transaction patterns using ML anomaly scoring.",
             "Customer Churn":    "CHURN PREDICTION MODULE — Quantifies customer defection probability for proactive retention.",
             "Loan Risk":         "CREDIT RISK ANALYSER — Estimates default probability using borrower profile features.",
-            "General Finance":   "GENERAL RISK TERMINAL — Flexible binary risk scoring for any financial dataset.",
+            "General Finance":   "GENERAL RISK TERMINAL — Flexible binary risk scoring for any structured financial dataset.",
         }
         st.markdown(f"""
         <div class="kpi-card" style="margin-bottom:0.8rem;">
@@ -1467,187 +1547,144 @@ if uploaded_file is not None:
         </div>
         """, unsafe_allow_html=True)
 
-        with st.expander("🤖  THE 3 ML ENGINES"):
+        with st.expander("🤖  ML MODEL ENGINES"):
             st.markdown("""
-            | MODEL | ANALOGY | BEST FOR |
+            | MODEL | MECHANISM | BEST FOR |
             |---|---|---|
-            | **Logistic Regression** | A linear scoring formula | Fast baseline, fully explainable |
-            | **Random Forest** | 100 independent experts voting | Robust, handles noise & outliers |
-            | **XGBoost** | 100 experts learning from each other's mistakes | Highest accuracy, industry standard |
+            | **Logistic Regression** | Linear log-odds scoring | Fast, transparent baseline |
+            | **Random Forest** | Bagged ensemble of decision trees | Nonlinear patterns, noise resilience |
+            | **XGBoost** | Gradient-boosted decision trees | High predictive accuracy on tabular risk data |
             """)
 
-        with st.expander("📊  METRICS DECODED"):
+        with st.expander("📊  EVALUATION METRICS"):
             st.markdown("""
-            | METRIC | MEANING | WHEN TO TRUST |
+            | METRIC | DEFINITION | GUIDANCE |
             |---|---|---|
-            | **Accuracy** | % correct predictions — misleading if imbalanced | Only when classes are balanced |
-            | **F1 Macro** | Harmonic mean of Precision & Recall | Always — especially for fraud/churn |
-            | **AUC-ROC** | Separability score: 1.0 perfect, 0.5 random | Always — primary selection metric |
-            | **CV AUC** | 5-fold cross-validated AUC | Most reliable — use this to compare |
+            | **Accuracy** | Overall proportion of correct predictions | Reliable only on balanced datasets |
+            | **F1 Macro** | Unweighted harmonic mean of Precision & Recall across classes | Essential for imbalanced fraud/churn data |
+            | **AUC-ROC** | Probability ranking quality (1.0 optimal, 0.5 random) | Primary model selection metric |
+            | **5-Fold CV AUC** | Mean cross-validated AUC with standard deviation | Measures generalization stability |
             """)
 
-        with st.expander("🎓  PRODUCTION ML PRACTICES — INTERVIEW GOLD ⭐"):
+        with st.expander("🏗️  ARCHITECTURE & ML PIPELINE DESIGN"):
             st.markdown("""
-            1. **Zero Imputation Leakage** — SimpleImputer fitted on X_train only
-            2. **Zero OHE Leakage** — OneHotEncoder fitted on X_train only (handle_unknown='ignore')
-            3. **Categorical NaN → "MISSING"** — prevents silent all-zero dummy rows
-            4. **LabelEncoder for target only** — avoids false ordinal ordering on features
-            5. **Imbalanced data** — class_weight='balanced' (LR/RF) + scale_pos_weight (XGB)
-            6. **Division-by-zero guard** — imbalance ratio clamped to [1, 100]
-            7. **IQR outlier detection** — robust vs mean±2σ for skewed finance data
-            8. **Session state reset** — stale models cleared on new file upload
-            9. **Binary target filter** — prevents multi-class crash in ROC-AUC/SHAP
-            10. **sklearn version compat** — sparse_output vs sparse try/except
-            11. **F1 macro not weighted** — weighted hides poor minority-class recall
-            12. **5-fold CV AUC displayed** — far more reliable than single split
-            13. **Cache keyed on file bytes** — prevents stale cache on same filename
-            14. **make_processed at module level** — not redefined on every re-render
-            15. **Imputer/Scaler on num_cols only** — OHE columns never passed to imputer
-            16. **SHAP without ax=** — compatible with all SHAP library versions
-            17. **Risk gauge** — visual probability semicircle for non-technical stakeholders
-            18. **PDF report export** — professional deliverable via reportlab
+            1. **Zero-Leakage Preprocessing** — `SimpleImputer`, `OneHotEncoder`, and `StandardScaler` are fitted strictly on `X_train` and reused for `X_test`, live inference, and SHAP.
+            2. **Selective Numeric Scaling** — `StandardScaler` transforms only numeric columns, preserving binary one-hot encoded indicators.
+            3. **Boundary-Aware ID Filtering** — Identifier and name columns are detected via regex boundaries to avoid dropping legitimate financial features (e.g., `paid`, `valid`, `dividend`).
+            4. **Missing Category Handling** — Null categorical values are explicitly encoded as `"MISSING"` prior to one-hot encoding.
+            5. **Class Imbalance Mitigation** — Uses `class_weight="balanced"` for Logistic Regression / Random Forest and clamped `scale_pos_weight` for XGBoost.
+            6. **Robust Outlier Diagnostics** — Uses Interquartile Range (IQR) bounds rather than Gaussian standard deviations for skewed financial metrics.
+            7. **Persistent Interactive State** — Live predictions and SHAP attributions persist across tab switches and reset automatically on dataset, target, or model updates.
+            8. **Explainability & Reporting** — Integrates SHAP global/local attributions alongside automated PDF (`reportlab`) and Excel (`xlsxwriter`) exports.
             """)
 
     # ════════════════════════════════════════════════════════════════════════
-    # TAB 7 — CHAT WITH YOUR DATA (GEMINI POWERED & SECURE)
+    # TAB 7 — CHAT WITH YOUR DATA
     # ════════════════════════════════════════════════════════════════════════
     with tab7:
-        section_header("◈", "CHAT WITH YOUR DATA — GCC INTELLIGENCE LLM")
-        st.markdown(f'<div style="font-family:\'IBM Plex Mono\',monospace; font-size:0.68rem; color:{C_TEXT_DIM}; margin-bottom:1rem;">Ask anything about your dataset in English or Hinglish. Securely powered by Gemini AI.</div>', unsafe_allow_html=True)
+        section_header("◈", "CHAT WITH YOUR DATA — GEMINI ANALYST")
+        st.markdown(
+            f'<div style="font-family:\'IBM Plex Mono\',monospace; font-size:0.7rem; color:{C_TEXT_DIM}; margin-bottom:1rem;">'
+            f"Query dataset statistics, risk patterns, and model metrics via Gemini AI."
+            f"</div>",
+            unsafe_allow_html=True,
+        )
 
-        # ── Build data context for AI ──────────────────────────────────────
-        def build_data_context(df: pd.DataFrame, target_col: str, context: str, results: dict = None) -> str:
-            ctx_parts = []
-            ctx_parts.append(f"DATASET CONTEXT: {context}")
-            ctx_parts.append(f"TARGET COLUMN: {target_col} (binary: {df[target_col].unique().tolist()})")
-            ctx_parts.append(f"SHAPE: {df.shape[0]:,} rows × {df.shape[1]} columns")
-            ctx_parts.append(f"COLUMNS: {', '.join(df.columns.tolist())}")
-
-            # Target distribution
-            vc = df[target_col].value_counts()
-            ctx_parts.append(f"TARGET DISTRIBUTION: {dict(vc.items())}")
-            
-            num_cols = df.select_dtypes(include="number").columns.tolist()
-            if num_cols:
-                stats = df[num_cols[:8]].describe().round(2)
-                ctx_parts.append(f"NUMERIC STATS (top 8):\n{stats.to_string()}")
-
-            if results:
-                best = max(results, key=lambda k: results[k]["auc"])
-                ctx_parts.append(f"BEST ML MODEL: {best} (AUC={results[best]['auc']:.3f})")
-
-            return "\n\n".join(ctx_parts)
-
-        # ── AI Chat function (100% STABLE DYNAMIC GEMINI INTEGRATION) ──────────────
-        def ask_ai(question: str, data_context: str, chat_history: list) -> str:
-            api_key = os.getenv("GEMINI_API_KEY")
-            
-            if not api_key:
-                return "🚨 **SECURITY ERROR:** GEMINI_API_KEY `.env` file mein nahi mili!"
-
-            try:
-                genai.configure(api_key=api_key)
-                
-                # 🔥 DYNAMIC MODEL FINDER (API khud batayega kaunsa model zinda hai)
-                valid_models = [m.name.replace('models/', '') for m in genai.list_models() if 'generateContent' in m.supported_generation_methods]
-                
-                if not valid_models:
-                    return "🚨 **Error:** Teri API key par koi bhi Text Model active nahi hai."
-                
-                # Best model select karna
-                chosen_model = valid_models[0]
-                for m in valid_models:
-                    if 'gemini-1.5-flash' in m:
-                        chosen_model = m
-                        break
-                    elif 'gemini-1.0-pro' in m:
-                        chosen_model = m
-                
-                model = genai.GenerativeModel(chosen_model)
-                
-                formatted_history = []
-                for msg in chat_history[-6:]: 
-                    role = "user" if msg["role"] == "user" else "model"
-                    formatted_history.append({"role": role, "parts": [msg["content"]]})
-                
-                chat = model.start_chat(history=formatted_history)
-                
-                # PROMPT FIX: Single line with \n to avoid copy-paste indentation breaks
-                full_prompt = f"You are an expert Data Analyst working at a top GCC.\nHere is the context of the dataset currently loaded in the dashboard:\n{data_context}\n\nUser Question: {question}\n\nAnswer the user's question clearly, concisely, and accurately based ONLY on the dataset context above. Use actual numbers. Respond in English or Hinglish depending on how the user asks."
-
-                response = chat.send_message(full_prompt)
-                return response.text
-                
-            except Exception as e:
-                return f"🚨 **[API Error]**: {e}\n\nModel tried: {chosen_model if 'chosen_model' in locals() else 'Unknown'}"
-
-       # ── Chat UI ────────────────────────────────────────────────────────
         if "chat_history" not in st.session_state:
             st.session_state["chat_history"] = []
 
-        results_for_ctx = st.session_state.get("results", None)
-        data_ctx = build_data_context(df, target_col, context, results_for_ctx)
+        data_ctx = build_data_context(df, target_col, context, st.session_state.get("results"))
 
-        # Dynamic Suggested questions
-        st.markdown(f'<div style="font-family:\'IBM Plex Mono\',monospace; font-size:0.65rem; color:{C_TEXT_DIM}; margin-bottom:0.4rem; letter-spacing:0.1em;">QUICK QUESTIONS:</div>', unsafe_allow_html=True)
-        
+        st.markdown(
+            f'<div style="font-family:\'IBM Plex Mono\',monospace; font-size:0.68rem; color:{C_TEXT_DIM}; margin-bottom:0.4rem; letter-spacing:0.1em;">'
+            f"SUGGESTED QUERIES:"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+
         dynamic_suggestions = {
-            "Customer Churn": ["Why are customers leaving?", "Kaunsi age group mein churn zyada hai?", "Dataset mein anomalies kitni hain?", "Explain the ML model results."],
-            "Credit Card Fraud": ["Fraud transactions ka pattern kya hai?", "Which features are most suspicious?", "Total outliers kitne hain?", "Explain the model results."],
-            "Loan Risk": ["Kaun log loan default kar rahe hain?", "Which factors predict default the most?", "Risk scanner mein kya anomalies aayi?", "Explain the ML model results."],
-            "General Finance": ["Dataset mein key insights kya hain?", "Which features matter the most?", "Are there any major outliers?", "Explain the model results."],
+            "Customer Churn": [
+                "Summarize the key churn drivers.",
+                "How balanced is the target class?",
+                "Highlight major numeric distributions.",
+                "Explain the top ML model results.",
+            ],
+            "Credit Card Fraud": [
+                "Summarize the fraud class distribution.",
+                "Which numeric features vary the most?",
+                "Are there signs of severe class imbalance?",
+                "Explain the top ML model results.",
+            ],
+            "Loan Risk": [
+                "Summarize borrower risk statistics.",
+                "How skewed is the default target?",
+                "Highlight key numeric feature ranges.",
+                "Explain the top ML model results.",
+            ],
+            "General Finance": [
+                "Summarize key dataset insights.",
+                "How balanced is the target column?",
+                "Highlight notable numeric distributions.",
+                "Explain the top ML model results.",
+            ],
         }
-        
-        sugg_list = dynamic_suggestions.get(context, dynamic_suggestions["General Finance"])
 
-        sq_cols = st.columns(len(sugg_list))
-        for i, (col, q) in enumerate(zip(sq_cols, sugg_list)):
+        sugg_list = dynamic_suggestions.get(context, dynamic_suggestions["General Finance"])
+        for i, (col, q) in enumerate(zip(st.columns(len(sugg_list)), sugg_list)):
             with col:
                 if st.button(q, key=f"sugg_{i}", use_container_width=True):
                     st.session_state["chat_pending"] = q
 
         st.markdown("<br>", unsafe_allow_html=True)
 
-        chat_container = st.container()
-        with chat_container:
-            for msg in st.session_state["chat_history"]:
-                if msg["role"] == "user":
-                    st.markdown(f"""
-                    <div style="display:flex; justify-content:flex-end; margin-bottom:0.6rem;">
-                        <div style="background:{C_CARD}; border:1px solid {C_ACCENT}44; border-radius:8px 8px 2px 8px; padding:0.6rem 0.9rem; max-width:75%; font-family:'IBM Plex Mono',monospace; font-size:0.75rem; color:{C_ACCENT};">
-                            <span style="color:{C_TEXT_DIM}; font-size:0.6rem;">YOU</span><br>{msg["content"]}
-                        </div>
+        for msg in st.session_state["chat_history"]:
+            if msg["role"] == "user":
+                st.markdown(f"""
+                <div style="display:flex; justify-content:flex-end; margin-bottom:0.6rem;">
+                    <div style="background:{C_CARD}; border:1px solid {C_ACCENT}55; border-radius:8px 8px 2px 8px;
+                                padding:0.6rem 0.9rem; max-width:75%; font-family:'IBM Plex Mono',monospace;
+                                font-size:0.78rem; color:{C_ACCENT};">
+                        <span style="color:{C_TEXT_DIM}; font-size:0.62rem;">YOU</span><br>{msg["content"]}
                     </div>
-                    """, unsafe_allow_html=True)
-                else:
-                    formatted = msg["content"].replace("\n", "<br>")
-                    st.markdown(f"""
-                    <div style="display:flex; justify-content:flex-start; margin-bottom:0.6rem;">
-                        <div style="background:{C_SURFACE}; border:1px solid {C_BORDER}; border-left:3px solid {C_GREEN}; border-radius:8px 8px 8px 2px; padding:0.6rem 0.9rem; max-width:85%; font-family:'IBM Plex Sans',sans-serif; font-size:0.8rem; color:{C_TEXT}; line-height:1.6;">
-                            <span style="font-family:'IBM Plex Mono',monospace; color:{C_GREEN}; font-size:0.6rem; font-weight:700;">◈ RISK-AI TERMINAL</span><br>{formatted}
-                        </div>
+                </div>
+                """, unsafe_allow_html=True)
+            else:
+                formatted = msg["content"].replace("\n", "<br>")
+                st.markdown(f"""
+                <div style="display:flex; justify-content:flex-start; margin-bottom:0.6rem;">
+                    <div style="background:{C_SURFACE}; border:1px solid {C_BORDER}; border-left:3px solid {C_GREEN};
+                                border-radius:8px 8px 8px 2px; padding:0.6rem 0.9rem; max-width:85%;
+                                font-family:'IBM Plex Sans',sans-serif; font-size:0.82rem; color:{C_TEXT}; line-height:1.6;">
+                        <span style="font-family:'IBM Plex Mono',monospace; color:{C_GREEN}; font-size:0.64rem; font-weight:700;">
+                            ◈ RISK-AI TERMINAL
+                        </span><br>{formatted}
                     </div>
-                    """, unsafe_allow_html=True)
+                </div>
+                """, unsafe_allow_html=True)
 
-        # 🔥 THE FIX: Input clear karne wala Master Callback Function
         def handle_chat_submit():
-            if st.session_state.user_chat_input:
-                st.session_state.chat_pending = st.session_state.user_chat_input
-                st.session_state.user_chat_input = ""  # Dabba turant khali karo!
+            if st.session_state.user_chat_input.strip():
+                st.session_state.chat_pending = st.session_state.user_chat_input.strip()
+                st.session_state.user_chat_input = ""
 
         st.markdown("<br>", unsafe_allow_html=True)
         inp_col, btn_col = st.columns([5, 1])
         with inp_col:
-            st.text_input("ASK YOUR QUESTION:", key="user_chat_input", on_change=handle_chat_submit, placeholder="e.g. Age ka standard deviation kya hai?", label_visibility="collapsed")
+            st.text_input(
+                "ASK YOUR QUESTION:",
+                key="user_chat_input",
+                on_change=handle_chat_submit,
+                placeholder="e.g., What is the class distribution and best model AUC?",
+                label_visibility="collapsed",
+            )
         with btn_col:
             st.button("SEND ⚡", type="primary", on_click=handle_chat_submit, use_container_width=True)
 
-        # Logic to generate answer
-        if "chat_pending" in st.session_state and st.session_state["chat_pending"]:
+        if st.session_state.get("chat_pending"):
             pending_q = st.session_state.pop("chat_pending")
             st.session_state["chat_history"].append({"role": "user", "content": pending_q})
-            with st.spinner("🧠 AI is analyzing your data..."):
-                reply = ask_ai(pending_q, data_ctx, st.session_state["chat_history"][:-1])
+            with st.spinner("Analyzing dataset context..."):
+                reply = ask_data_assistant(pending_q, data_ctx, st.session_state["chat_history"][:-1])
             st.session_state["chat_history"].append({"role": "assistant", "content": reply})
             st.rerun()
 
@@ -1655,12 +1692,35 @@ if uploaded_file is not None:
             if st.button("🗑 CLEAR CONVERSATION", use_container_width=False):
                 st.session_state["chat_history"] = []
                 st.rerun()
-
-        if not st.session_state["chat_history"]:
+        else:
             st.markdown(f"""
-            <div style="text-align:center; padding:2rem; border:1px dashed {C_BORDER}; border-radius:8px; font-family:'IBM Plex Mono',monospace; color:{C_TEXT_DIM};">
+            <div style="text-align:center; padding:2rem; border:1px dashed {C_BORDER}; border-radius:8px;
+                        font-family:'IBM Plex Mono',monospace; color:{C_TEXT_DIM};">
                 <div style="font-size:2rem; margin-bottom:0.5rem;">💬</div>
-                <div style="font-size:0.75rem; color:{C_ACCENT}; margin-bottom:0.3rem;">LLM ENGINE READY</div>
-                <div style="font-size:0.65rem; line-height:1.8;">Secure API integration active. Data context is loaded.</div>
+                <div style="font-size:0.78rem; color:{C_ACCENT}; margin-bottom:0.3rem;">LLM ENGINE READY</div>
+                <div style="font-size:0.68rem; line-height:1.8;">
+                    Dataset context loaded. Ask a question above or pick a suggested query.
+                </div>
             </div>
             """, unsafe_allow_html=True)
+
+else:
+    st.markdown(f"""
+    <div class="onboarding-box">
+        <div style="font-size:2.2rem; margin-bottom:0.6rem;">📡</div>
+        <div style="font-size:1rem; font-weight:700; color:{C_ACCENT}; letter-spacing:0.12em;">
+            AWAITING DATASET INGESTION
+        </div>
+        <div style="font-size:0.76rem; color:{C_TEXT}; max-width:640px; margin:0.8rem auto 1.2rem auto; line-height:1.8;">
+            Upload any structured CSV dataset with a binary target column from the left control panel to launch
+            automated IQR anomaly detection, zero-leakage ML benchmarking (XGBoost, Random Forest, Logistic Regression),
+            real-time risk scoring, SHAP explainability, and Gemini-powered Q&amp;A.
+        </div>
+        <div style="display:flex; justify-content:center; gap:0.8rem; flex-wrap:wrap; font-size:0.68rem; color:{C_GREEN};">
+            <span style="border:1px solid {C_BORDER}; padding:4px 10px; border-radius:3px;">CREDIT CARD FRAUD</span>
+            <span style="border:1px solid {C_BORDER}; padding:4px 10px; border-radius:3px;">CUSTOMER CHURN</span>
+            <span style="border:1px solid {C_BORDER}; padding:4px 10px; border-radius:3px;">LOAN DEFAULT RISK</span>
+            <span style="border:1px solid {C_BORDER}; padding:4px 10px; border-radius:3px;">GENERAL BINARY RISK</span>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
