@@ -880,14 +880,19 @@ def generate_pdf_report(df, results, best_name, target_col, context) -> bytes:
 def resolve_gemini_model(api_key: str) -> Optional[str]:
     """Resolve and cache the best available Gemini text generation model for the configured API key."""
     genai.configure(api_key=api_key)
+    blocked = ("tts", "audio", "image", "imagen", "veo", "embedding", "aqa", "live")
     valid_models = [
         m.name.replace("models/", "")
         for m in genai.list_models()
-        if "generateContent" in m.supported_generation_methods
+        if "generateContent" in (getattr(m, "supported_generation_methods", []) or [])
+        and not any(k in m.name.lower() for k in blocked)
     ]
     if not valid_models:
         return None
-    for preferred in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro"):
+    for preferred in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest", "gemini-2.5-pro"):
+        if preferred in valid_models:
+            return preferred
+    for preferred in ("gemini-2.5-flash", "gemini-2.0-flash"):
         for available in valid_models:
             if preferred in available:
                 return available
